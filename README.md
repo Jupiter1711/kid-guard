@@ -43,4 +43,15 @@ python C:\ogk\agent\agent.py
 
 Agent đọc luật từ `http://10.0.2.2:8000` mỗi 10 giây. Đổi địa chỉ server bằng biến môi trường `OGK_SERVER`.
 
+## Chạy DNS proxy trong máy ảo
+
+DNS proxy chặn tên miền theo luật của server, kể cả tên miền con. Tên miền bị chặn được trả về `127.0.0.2`, nơi proxy phục vụ một trang giải thích lý do chặn. Không cần cài thêm thư viện.
+
+Làm bằng tài khoản `phuhuynh` (admin):
+
+1. Mở CMD bằng **Run as administrator**, chạy `python C:\ogk\agent\dns_proxy.py` và để cửa sổ chạy.
+2. Chuột phải `C:\ogk\agent\dns_on.bat` → **Run as administrator** để máy ảo dùng DNS `127.0.0.1`.
+3. Thử: `nslookup example.com` ra `127.0.0.2`; mở `http://example.com` thấy trang báo chặn.
+4. Xong thì chạy `dns_off.bat` bằng quyền admin để trả DNS về mặc định, rồi mới tắt proxy.
+
 Đặc tả API: [docs/API.md](docs/API.md)
