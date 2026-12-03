@@ -30,4 +30,17 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy
 
+## Chạy agent trong máy ảo
+
+Agent hiện là script Python chạy bằng tài khoản của trẻ (`be`), chưa phải Windows Service. Không cần cài thêm thư viện.
+
+1. Đăng nhập `phuhuynh`, chạy `\\VBoxSvr\ogk\agent\sync.bat` để chép agent vào `C:\ogk\agent`.
+2. Đăng xuất, đăng nhập `be`, mở CMD:
+
+```
+python C:\ogk\agent\agent.py
+```
+
+Agent đọc luật từ `http://10.0.2.2:8000` mỗi 10 giây. Đổi địa chỉ server bằng biến môi trường `OGK_SERVER`.
+
 Đặc tả API: [docs/API.md](docs/API.md)
