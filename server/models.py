@@ -1,0 +1,141 @@
+"""Lược đồ dữ liệu: 1 phụ huynh : n trẻ : m thiết bị (F4).
+
+Quy ước:
+- Mã bí mật (mã ghép, token, phiên) chỉ lưu bản băm SHA-256, không lưu bản gốc (F5).
+- Thời gian lưu dạng UTC.
+"""
+import json
+from datetime import datetime, timezone
+
+from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from server.db import Base
+
+
+def utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Parent(Base):
+    __tablename__ = "parents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))       # Argon2id
+    role: Mapped[str] = mapped_column(String(16), default="parent")  # parent | admin
+    failed_logins: Mapped[int] = mapped_column(default=0)
+    locked_until: Mapped[datetime | None]
+    totp_secret: Mapped[str | None] = mapped_column(String(64))   # điểm cộng, G2
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    children: Mapped[list["Child"]] = relationship(back_populates="parent", cascade="all, delete-orphan")
+
+
+class Child(Base):
+    __tablename__ = "children"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    parent_id: Mapped[int] = mapped_column(ForeignKey("parents.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(50))
+    birth_year: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    parent: Mapped[Parent] = relationship(back_populates="children")
+    devices: Mapped[list["Device"]] = relationship(back_populates="child", cascade="all, delete-orphan")
+    policies: Mapped[list["Policy"]] = relationship(back_populates="child", cascade="all, delete-orphan")
+
+
+class Device(Base):
+    __tablename__ = "devices"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # "dev_<hex>"
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    fingerprint_hash: Mapped[str] = mapped_column(String(64))
+    enrolled_at: Mapped[datetime] = mapped_column(default=utcnow)
+    last_seen_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]  # khác NULL = đã gỡ, mọi token bị từ chối
+
+    child: Mapped[Child] = relationship(back_populates="devices")
+
+
+class Policy(Base):
+    """Giữ mọi phiên bản: sự kiện ghi policy_id, audit cần giá trị cũ và mới."""
+
+    __tablename__ = "policies"
+    __table_args__ = (UniqueConstraint("child_id", "version"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int]
+    body_json: Mapped[str] = mapped_column(Text)  # phần "time/apps/web" theo docs/API.md mục 1
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("parents.id", ondelete="SET NULL"))
+
+    child: Mapped[Child] = relationship(back_populates="policies")
+
+    @property
+    def body(self):
+        return json.loads(self.body_json)
+
+
+class PairingCode(Base):
+    __tablename__ = "pairing_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"))
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None]
+
+
+class DeviceToken(Base):
+    __tablename__ = "device_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # access | refresh
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime]
+    revoked_at: Mapped[datetime | None]
+
+
+class WebSession(Base):
+    """Phiên đăng nhập của phụ huynh; lưu phía server để đăng xuất là hủy thật (F5)."""
+
+    __tablename__ = "web_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    parent_id: Mapped[int] = mapped_column(ForeignKey("parents.id", ondelete="CASCADE"), index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    expires_at: Mapped[datetime]
+    ip: Mapped[str | None] = mapped_column(String(45))
+
+
+class Command(Base):
+    """Lệnh chờ gửi xuống agent qua heartbeat: lock_now | unlock | add_minutes."""
+
+    __tablename__ = "commands"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(16))
+    value: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    acked_at: Mapped[datetime | None]
+
+
+class AuditLog(Base):
+    """Ai, lúc nào, từ IP nào, giá trị cũ và mới (F4). Trẻ được xem (NT5)."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("parents.id", ondelete="SET NULL"))
+    child_id: Mapped[int | None] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    ip: Mapped[str | None] = mapped_column(String(45))
+    action: Mapped[str] = mapped_column(String(40))  # vd: policy.update, device.revoke
+    old_value: Mapped[str | None] = mapped_column(Text)
+    new_value: Mapped[str | None] = mapped_column(Text)
