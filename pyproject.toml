@@ -13,10 +13,12 @@ extend-exclude = ["demo", "*.md"]
 # E/W: style errors, F: real bugs (unused names, undefined vars), I: import order,
 # B: common bug patterns, UP: modern Python syntax, S: security checks (bandit)
 select = ["E", "W", "F", "I", "B", "UP", "S"]
+# Line length is handled by `ruff format`; long Vietnamese strings it cannot split are OK
+ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-# assert is the normal way to write pytest tests
-"tests/**" = ["S101"]
+# Tests may use assert and fake passwords
+"tests/**" = ["S101", "S105", "S106"]
 
 [tool.ruff.format]
 quote-style = "double"
