@@ -1,4 +1,5 @@
 """Kết nối SQLite (chế độ WAL) cho server OpenGuard Kids."""
+
 import os
 from pathlib import Path
 
@@ -22,8 +23,8 @@ def make_engine(url=DB_URL):
     @event.listens_for(engine, "connect")
     def _sqlite_pragmas(dbapi_conn, _record):
         cur = dbapi_conn.cursor()
-        cur.execute("PRAGMA journal_mode=WAL")   # đọc và ghi cùng lúc không khóa nhau
-        cur.execute("PRAGMA foreign_keys=ON")    # SQLite mặc định TẮT khóa ngoại
+        cur.execute("PRAGMA journal_mode=WAL")  # đọc và ghi cùng lúc không khóa nhau
+        cur.execute("PRAGMA foreign_keys=ON")  # SQLite mặc định TẮT khóa ngoại
         cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 

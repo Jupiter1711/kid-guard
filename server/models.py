@@ -4,8 +4,9 @@ Quy ước:
 - Mã bí mật (mã ghép, token, phiên) chỉ lưu bản băm SHA-256, không lưu bản gốc (F5).
 - Thời gian lưu dạng UTC.
 """
+
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -14,7 +15,7 @@ from server.db import Base
 
 
 def utcnow():
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class Parent(Base):
@@ -22,14 +23,16 @@ class Parent(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(254), unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255))       # Argon2id
+    password_hash: Mapped[str] = mapped_column(String(255))  # Argon2id
     role: Mapped[str] = mapped_column(String(16), default="parent")  # parent | admin
     failed_logins: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None]
-    totp_secret: Mapped[str | None] = mapped_column(String(64))   # điểm cộng, G2
+    totp_secret: Mapped[str | None] = mapped_column(String(64))  # điểm cộng, G2
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
-    children: Mapped[list["Child"]] = relationship(back_populates="parent", cascade="all, delete-orphan")
+    children: Mapped[list["Child"]] = relationship(
+        back_populates="parent", cascade="all, delete-orphan"
+    )
 
 
 class Child(Base):
@@ -42,8 +45,12 @@ class Child(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     parent: Mapped[Parent] = relationship(back_populates="children")
-    devices: Mapped[list["Device"]] = relationship(back_populates="child", cascade="all, delete-orphan")
-    policies: Mapped[list["Policy"]] = relationship(back_populates="child", cascade="all, delete-orphan")
+    devices: Mapped[list["Device"]] = relationship(
+        back_populates="child", cascade="all, delete-orphan"
+    )
+    policies: Mapped[list["Policy"]] = relationship(
+        back_populates="child", cascade="all, delete-orphan"
+    )
 
 
 class Device(Base):
@@ -134,7 +141,9 @@ class AuditLog(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     ts: Mapped[datetime] = mapped_column(default=utcnow, index=True)
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("parents.id", ondelete="SET NULL"))
-    child_id: Mapped[int | None] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    child_id: Mapped[int | None] = mapped_column(
+        ForeignKey("children.id", ondelete="CASCADE"), index=True
+    )
     ip: Mapped[str | None] = mapped_column(String(45))
     action: Mapped[str] = mapped_column(String(40))  # vd: policy.update, device.revoke
     old_value: Mapped[str | None] = mapped_column(Text)
