@@ -1,0 +1,23 @@
+[project]
+name = "kid-guard"
+version = "0.1.0"
+description = "OpenGuard Kids - parental control for Windows (Computer Networks course project)"
+requires-python = ">=3.11"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["demo"]
+
+[tool.ruff.lint]
+# E/W: style errors, F: real bugs (unused names, undefined vars), I: import order,
+# B: common bug patterns, UP: modern Python syntax, S: security checks (bandit)
+select = ["E", "W", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is the normal way to write pytest tests
+"tests/**" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+line-ending = "lf"
