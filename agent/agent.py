@@ -65,7 +65,8 @@ def save_state(state):
 
 
 def fetch_policy():
-    with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:
+    # SERVER comes from our own config (http/https only); replaced by the pinned TLS client in G2
+    with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:  # noqa: S310
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -78,7 +79,11 @@ class Agent:
     def __init__(self, root):
         self.root = root
         saved = load_state()
-        self.policy = saved.get("policy") or {"version": 0, "quota_minutes": 90, "blocked_domains": []}
+        self.policy = saved.get("policy") or {
+            "version": 0,
+            "quota_minutes": 90,
+            "blocked_domains": [],
+        }
         self.day = saved.get("day", date.today().isoformat())
         self.used = float(saved.get("used_seconds", 0))
         self.online = None
@@ -101,7 +106,12 @@ class Agent:
         root.geometry(f"+{root.winfo_screenwidth() - 340}+20")
         frame = tk.Frame(root, padx=16, pady=12)
         frame.pack()
-        tk.Label(frame, text="Ứng dụng đang giúp bố mẹ quản lý giờ dùng máy", font=("Segoe UI", 9), fg="#555").pack(anchor="w")
+        tk.Label(
+            frame,
+            text="Ứng dụng đang giúp bố mẹ quản lý giờ dùng máy",
+            font=("Segoe UI", 9),
+            fg="#555",
+        ).pack(anchor="w")
         self.big = tk.Label(frame, font=("Segoe UI", 26, "bold"), fg=GREEN)
         self.big.pack(anchor="w", pady=(6, 0))
         self.message = tk.Label(frame, font=("Segoe UI", 10), wraplength=300, justify="left")
@@ -177,9 +187,13 @@ class Agent:
         left = GRACE_SECONDS - (now - self.over_since)
         if left > 0:
             if self.locked_once:
-                self.message.config(text=f"Hôm nay đã hết giờ. Máy sẽ khóa lại sau {int(left) + 1} giây.")
+                self.message.config(
+                    text=f"Hôm nay đã hết giờ. Máy sẽ khóa lại sau {int(left) + 1} giây."
+                )
             else:
-                self.message.config(text=f"Hết giờ rồi. Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé.")
+                self.message.config(
+                    text=f"Hết giờ rồi. Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé."
+                )
         else:
             self.locked_once = True
             lock_screen()
@@ -187,7 +201,9 @@ class Agent:
     def show_footer(self):
         domains = self.policy.get("blocked_domains", [])
         blocked = ", ".join(domains) if domains else "chưa có"
-        self.rule.config(text=f"Bố mẹ cho phép {self.policy['quota_minutes']} phút/ngày · trang bị chặn: {blocked} · luật v{self.policy.get('version', 0)}")
+        self.rule.config(
+            text=f"Bố mẹ cho phép {self.policy['quota_minutes']} phút/ngày · trang bị chặn: {blocked} · luật v{self.policy.get('version', 0)}"
+        )
         if self.online is None:
             self.net.config(text="Đang kết nối tới server...")
         elif self.online:
