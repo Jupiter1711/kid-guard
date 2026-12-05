@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenGuard Kids · Phụ huynh</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 32px auto; padding: 0 16px; color: #222; }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    .muted { color: #666; font-size: 14px; }
+    label { display: block; font-weight: 600; margin-top: 20px; }
+    input, textarea { width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; margin-top: 6px; border: 1px solid #bbb; border-radius: 6px; }
+    textarea { min-height: 120px; }
+    button { margin-top: 20px; font-size: 16px; padding: 10px 20px; border: 0; border-radius: 6px; background: #2f6f4f; color: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Luật dùng máy của con</h1>
+  <p class="muted">Phiên bản luật hiện tại: <b>{{ policy.version }}</b> · <a href="/policy">xem dạng JSON</a></p>
+
+  <form method="post" action="/">
+    <label for="quota">Thời gian được dùng mỗi ngày (phút)</label>
+    <input id="quota" name="quota_minutes" type="number" min="1" max="1440" value="{{ policy.quota_minutes }}" required>
+
+    <label for="domains">Tên miền bị chặn (mỗi dòng một tên miền)</label>
+    <textarea id="domains" name="blocked_domains" placeholder="example.com">{{ policy.blocked_domains | join('\n') }}</textarea>
+
+    <button type="submit">Lưu luật</button>
+  </form>
+</body>
+</html>

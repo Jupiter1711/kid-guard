@@ -1,0 +1,232 @@
+# Hợp đồng API — OpenGuard Kids 
+
+Tài liệu này là "hợp đồng" giữa server, agent và DNS proxy.
+Nếu ai muốn đổi tên trường hay thêm trường thì **báo cả nhóm trước**, đổi xong ghi vào mục *Lịch sử thay đổi* cuối file.
+
+- Mọi API mới nằm dưới tiền tố `/api/v1`.
+- `GET /policy` cũ **giữ nguyên đến hết Sprint 1** để agent và DNS proxy hiện tại vẫn chạy (xem mục 6). Bỏ ở Sprint 2.
+- Thời gian trao đổi qua mạng luôn là **UTC, ISO 8601** (`2026-12-09T03:00:00Z`). "Ngày" để tính quota là ngày theo giờ Việt Nam (`Asia/Ho_Chi_Minh`).
+- Lỗi luôn trả dạng `{"error": "<mã>", "detail": "<giải thích>"}`.
+
+---
+
+## 1. Dữ liệu chính sách (policy)
+
+Mỗi **trẻ** có một policy. Mọi thiết bị của trẻ đó dùng chung policy này.
+Mỗi lần phụ huynh lưu, `version` tăng 1.
+
+```json
+{
+  "child_id": 1,
+  "version": 7,
+  "issued_at": "2026-12-09T03:00:00Z",
+  "time": {
+    "quota_weekday_min": 90,
+    "quota_weekend_min": 120,
+    "schedule": [
+      "000000000000000011111111111111111111111111000000",
+      "000000000000000011111111111111111111111111000000",
+      "000000000000000011111111111111111111111111000000",
+      "000000000000000011111111111111111111111111000000",
+      "000000000000000011111111111111111111111111000000",
+      "000000000000000000111111111111111111111111110000",
+      "000000000000000000111111111111111111111111110000"
+    ],
+    "warn_before_min": [10, 5, 1],
+    "grace_sec": 60,
+    "idle_limit_sec": 300
+  },
+  "apps": {
+    "rules": [
+      {"name": "game.exe", "sha256": "9f86d08...", "action": "block", "label": "Trò chơi X"}
+    ]
+  },
+  "web": {
+    "blocked_categories": ["social", "game", "adult"],
+    "blocked_domains": ["example.com"],
+    "allowed_domains": ["khanacademy.org"],
+    "safesearch": true
+  }
+}
+```
+
+### 1.1. `time` (Minh)
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `quota_weekday_min` | int 0–1440 | Phút được dùng mỗi ngày thứ Hai–thứ Sáu |
+| `quota_weekend_min` | int 0–1440 | Phút được dùng thứ Bảy, Chủ nhật |
+| `schedule` | 7 chuỗi × 48 ký tự | Ma trận 7×48. Chuỗi 0 = **thứ Hai**, chuỗi 6 = Chủ nhật. Ký tự thứ `i` là khung `i*30` phút tính từ 00:00 (giờ VN). `1` = được dùng, `0` = khóa |
+| `warn_before_min` | list[int] | Cảnh báo trước khi hết giờ |
+| `grace_sec` | int | Thời gian ân hạn để lưu bài |
+| `idle_limit_sec` | int | Không thao tác quá chừng này thì ngừng đếm |
+
+Máy bị khóa khi **hết quota HOẶC** đang ở khung `0` của lịch.
+
+### 1.2. `apps` (Minh)
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `name` | str, chữ thường | Tên tệp thực thi, ví dụ `notepad.exe` |
+| `sha256` | str hex 64 ký tự, hoặc `null` | Băm của tệp thực thi. Có băm thì khớp băm là chặn dù đã đổi tên |
+| `action` | `"block"` \| `"allow"` | Sprint 1 chỉ cần `block` |
+| `label` | str | Tên hiển thị trong cửa sổ giải thích lý do |
+
+### 1.3. `web` (Thịnh)
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `blocked_categories` | list | Mã nhóm bị chặn, lấy từ bảng 6 nhóm bên dưới |
+| `blocked_domains` | list[str] | Chặn thêm, chặn cả tên miền con |
+| `allowed_domains` | list[str] | Phụ huynh cho phép riêng, thắng `blocked_*` |
+| `safesearch` | bool | Bật ép SafeSearch Google/YouTube/Bing |
+
+**Thứ tự ưu tiên** khi DNS proxy quyết định một tên miền:
+1. Whitelist an toàn NT6 (trường học, 111, cứu hộ) — **cố định trong agent**, không đến từ server, luôn cho qua.
+2. `allowed_domains` → cho qua.
+3. `blocked_domains` → chặn.
+4. Nhóm của tên miền (tra bảng phân loại) nằm trong `blocked_categories` → chặn.
+5. Còn lại → cho qua (nhóm `unknown` không chặn, trừ khi phụ huynh chọn chặn).
+
+**Bảng phân loại** (Thịnh) là tệp `agent/categories.csv` đi kèm agent, cột `domain,category,source`. Server **không** gửi cả bảng, chỉ gửi tên nhóm bị chặn. Mã nhóm cố định:
+
+| Mã | Nhóm | Mặc định cho trẻ 6–11 tuổi |
+| --- | --- | --- |
+| `education` | Giáo dục | cho phép |
+| `entertainment` | Giải trí | cho phép |
+| `social` | Mạng xã hội | chặn |
+| `game` | Trò chơi | chặn |
+| `adult` | Không phù hợp lứa tuổi | chặn |
+| `unknown` | Chưa phân loại | cho phép |
+
+---
+
+## 2. Chữ ký policy (Ed25519)
+
+Server ký, agent kiểm. Agent **từ chối** policy khi chữ ký sai, sai `child_id`, hoặc `version` nhỏ hơn bản đang có.
+
+Agent nhận policy dưới dạng "đóng gói":
+
+```json
+{
+  "policy": { "...": "đúng như mục 1" },
+  "sig": "base64 của chữ ký 64 byte",
+  "kid": "k1"
+}
+```
+
+**Cách tạo chuỗi để ký (cả hai bên phải làm y hệt):**
+
+```python
+payload = json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+```
+
+- Server: `sig = private_key.sign(payload)` (thư viện `cryptography`).
+- Agent: `public_key.verify(sig, payload)`. Khóa công khai được **cài sẵn** vào agent (tệp `agent/server_pub.pem`) chứ không tải qua mạng.
+- `kid` để sau này đổi khóa. Sprint 1 chỉ có `k1`.
+- Thắng sẽ gửi kèm một **bộ mẫu kiểm thử** (policy + chữ ký + khóa công khai) để Minh viết phần kiểm chữ ký trước khi server xong.
+
+---
+
+## 3. Ghép đôi thiết bị (enrollment)
+
+### 3.1. `POST /api/v1/pairing-codes` — phụ huynh tạo mã (cần đăng nhập)
+
+Gửi: `{"child_id": 1}`
+Trả `201`: `{"code": "K7M2Q9XA", "expires_at": "2026-12-09T03:10:00Z"}`
+
+- 8 ký tự từ bảng `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (bỏ 0/O, 1/I cho dễ đọc), hạn 10 phút, dùng 1 lần.
+
+### 3.2. `POST /api/v1/enroll` — agent gửi mã
+
+Gửi:
+```json
+{"code": "K7M2Q9XA", "device_name": "PC-cua-Be", "fingerprint": "sha256 của MachineGuid"}
+```
+Trả `201`:
+```json
+{
+  "device_id": "dev_3f9a...",
+  "child_id": 1,
+  "access_token": "...",
+  "access_expires_in": 900,
+  "refresh_token": "...",
+  "heartbeat_sec": 60
+}
+```
+Lỗi: `400 invalid_code` (sai, hết hạn hoặc đã dùng), `429 rate_limited`.
+
+### 3.3. `POST /api/v1/token/refresh`
+
+Gửi: `{"device_id": "dev_...", "refresh_token": "..."}`
+Trả `200`: cặp token **mới** (refresh token cũ hết hiệu lực ngay).
+Lỗi: `401 revoked` khi thiết bị đã bị gỡ → agent về trạng thái "chưa ghép", **vẫn giữ policy cũ để chặn**.
+
+Mọi API của thiết bị gửi header `Authorization: Bearer <access_token>`.
+Access token hết hạn → `401 token_expired` → agent gọi refresh rồi thử lại 1 lần.
+
+---
+
+## 4. Heartbeat 60 giây
+
+### `POST /api/v1/heartbeat` (Bearer)
+
+Gửi:
+```json
+{
+  "policy_version": 6,
+  "used_sec_today": 2710,
+  "state": "active",
+  "agent_time": "2026-12-09T03:00:05Z",
+  "acked_commands": ["cmd_12"]
+}
+```
+`state` ∈ `active | idle | locked`.
+
+Trả `200`:
+```json
+{
+  "server_time": "2026-12-09T03:00:04Z",
+  "policy_version": 7,
+  "commands": [
+    {"id": "cmd_13", "type": "add_minutes", "value": 15, "created_at": "2026-12-09T02:59:50Z"}
+  ],
+  "next_heartbeat_sec": 60
+}
+```
+
+- `server_time`: agent dùng để chống chỉnh đồng hồ (D3, Minh làm ở Sprint 2).
+- `policy_version` khác bản agent đang có → agent gọi `GET /api/v1/policy`.
+- `commands[].type` ∈ `lock_now | unlock | add_minutes`. Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
+- Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây; heartbeat vẫn là đường dự phòng.
+
+### `GET /api/v1/policy` (Bearer)
+
+Trả `200`: phần "đóng gói" đã ký ở mục 2, của trẻ gắn với thiết bị đang gọi.
+
+---
+
+## 5. Vai trò của mỗi người trong hợp đồng này
+
+| Người | Việc |
+| --- | --- |
+| Thắng | Làm server đúng hợp đồng; gửi bộ mẫu chữ ký; cập nhật file này khi có đổi |
+| Minh | Đọc `time`, `apps`; Sprint 2: ghép đôi, heartbeat, kiểm chữ ký |
+| Thịnh | Đọc `web`, dùng đúng 6 mã nhóm; Sprint 2: nhận luật qua heartbeat |
+
+## 6. Đường dẫn cũ, bỏ ở G2
+
+Agent (`agent/agent.py`) và DNS proxy (`agent/dns_proxy.py`) trong bộ khung đang dùng các đường dẫn này. Không có đăng nhập, không có chữ ký.
+
+| Đường dẫn | Việc |
+| --- | --- |
+| `GET /policy` | Trả `{"version", "quota_minutes", "blocked_domains"}`. Agent hỏi mỗi 10 giây |
+| `GET /` | Trang dashboard tối thiểu |
+| `POST /` | Form dashboard gửi `quota_minutes`, `blocked_domains` (mỗi dòng một miền); server tăng `version` |
+
+Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Sprint 2) thì xóa mục này và các đường dẫn trên.
+
+## Lịch sử thay đổi
+
+- 02/12 — bản bộ khung: chỉ có `GET /policy`, `GET /`, `POST /` (Thắng).
+- 05/12 — thêm policy theo trẻ, chữ ký Ed25519, ghép đôi, heartbeat dưới `/api/v1` (Thắng).
