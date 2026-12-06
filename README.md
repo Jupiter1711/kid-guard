@@ -23,12 +23,31 @@ Yêu cầu: Python 3.11.
 py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install -r server\requirements.txt
+python -m server.seed
 python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 ```
+
+`python -m server.seed` tạo database SQLite `server\data\ogk.db` và tài khoản demo `demo@openguard.test` / `demo-phuhuynh-2026` (2 trẻ, mỗi trẻ có chính sách mặc định cho 6–11 tuổi). Chạy lại nhiều lần cũng không sao. Muốn làm lại từ đầu thì xóa `server\data\ogk.db`.
 
 - Dashboard phụ huynh: http://127.0.0.1:8000
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy
+
+## Thử ghép đôi thiết bị (tạm thời, khi chưa có đăng nhập)
+
+Chạy server với tài khoản demo đóng vai phụ huynh đã đăng nhập:
+
+```
+set OGK_DEV_PARENT_EMAIL=demo@openguard.test
+python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Mở http://127.0.0.1:8000/docs (Swagger), lần lượt gọi:
+
+1. `POST /api/v1/pairing-codes` với `{"child_id": 1}` → nhận mã 8 ký tự.
+2. `POST /api/v1/enroll` với mã đó, `device_name`, `fingerprint` (chuỗi ≥ 16 ký tự) → nhận `device_id` và cặp token.
+3. `POST /api/v1/token/refresh` → nhận cặp token mới.
+4. `DELETE /api/v1/devices/{device_id}` → gỡ máy; refresh lại sẽ nhận `401 revoked`.
 
 ## Chạy agent trong máy ảo
 
@@ -53,5 +72,16 @@ Làm bằng tài khoản `phuhuynh` (admin):
 2. Chuột phải `C:\ogk\agent\dns_on.bat` → **Run as administrator** để máy ảo dùng DNS `127.0.0.1`.
 3. Thử: `nslookup example.com` ra `127.0.0.2`; mở `http://example.com` thấy trang báo chặn.
 4. Xong thì chạy `dns_off.bat` bằng quyền admin để trả DNS về mặc định, rồi mới tắt proxy.
+
+## Kiểm tra code trước khi push
+
+CI trên GitHub kiểm tra ruff và pytest. Chạy trước ở máy mình cho chắc (`ruff format .` tự sửa định dạng):
+
+```
+pip install -r requirements-dev.txt
+ruff format .
+ruff check .
+python -m pytest
+```
 
 Đặc tả API: [docs/API.md](docs/API.md)

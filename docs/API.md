@@ -6,7 +6,7 @@ Nếu ai muốn đổi tên trường hay thêm trường thì **báo cả nhóm
 - Mọi API mới nằm dưới tiền tố `/api/v1`.
 - `GET /policy` cũ **giữ nguyên đến hết Sprint 1** để agent và DNS proxy hiện tại vẫn chạy (xem mục 6). Bỏ ở Sprint 2.
 - Thời gian trao đổi qua mạng luôn là **UTC, ISO 8601** (`2026-12-09T03:00:00Z`). "Ngày" để tính quota là ngày theo giờ Việt Nam (`Asia/Ho_Chi_Minh`).
-- Lỗi luôn trả dạng `{"error": "<mã>", "detail": "<giải thích>"}`.
+- Lỗi luôn trả dạng `{"error": "<mã>", "detail": "<giải thích>"}`. Dữ liệu gửi lên sai kiểu/thiếu trường → `422 invalid_request`.
 
 ---
 
@@ -154,16 +154,35 @@ Trả `201`:
   "heartbeat_sec": 60
 }
 ```
-Lỗi: `400 invalid_code` (sai, hết hạn hoặc đã dùng), `429 rate_limited`.
+Lỗi: `400 invalid_code` (sai, hết hạn hoặc đã dùng), `429 rate_limited` (quá 10 lần / 10 phút / IP).
+
+- `fingerprint` dài 16–128 ký tự. Server chỉ lưu bản băm.
+- Cùng một máy (cùng `fingerprint`) ghép lại cho cùng một trẻ thì bản ghi thiết bị cũ bị gỡ, máy nhận `device_id` mới.
 
 ### 3.3. `POST /api/v1/token/refresh`
 
 Gửi: `{"device_id": "dev_...", "refresh_token": "..."}`
-Trả `200`: cặp token **mới** (refresh token cũ hết hiệu lực ngay).
-Lỗi: `401 revoked` khi thiết bị đã bị gỡ → agent về trạng thái "chưa ghép", **vẫn giữ policy cũ để chặn**.
+Trả `200`: cùng dạng với `/enroll`, cặp token **mới**. Mọi token cũ của máy hết hiệu lực ngay.
+Lỗi:
+- `401 revoked`: thiết bị đã bị gỡ → agent về trạng thái "chưa ghép", **vẫn giữ policy cũ để chặn**.
+- `401 invalid_token`: refresh token sai, hoặc **dùng lại refresh token cũ**. Trường hợp dùng lại, server coi như token bị đánh cắp và hủy mọi token của máy → agent phải ghép lại.
+- `401 token_expired`: refresh token quá 30 ngày → ghép lại.
+
+| Token | Hạn |
+| --- | --- |
+| Mã ghép | 10 phút, dùng 1 lần |
+| Access token | 15 phút |
+| Refresh token | 30 ngày, đổi mới mỗi lần refresh |
 
 Mọi API của thiết bị gửi header `Authorization: Bearer <access_token>`.
 Access token hết hạn → `401 token_expired` → agent gọi refresh rồi thử lại 1 lần.
+
+### 3.4. `DELETE /api/v1/devices/{device_id}` — phụ huynh gỡ thiết bị (cần đăng nhập)
+
+Trả `204`. Mọi token của máy bị thu hồi ngay; lần gọi kế tiếp của agent nhận `401 revoked`.
+Lỗi: `404 not_found` khi thiết bị không thuộc phụ huynh đang đăng nhập (chống IDOR) hoặc đã gỡ.
+
+> **Tạm thời trong Sprint 1:** chưa có đăng nhập. Server chạy với biến môi trường `OGK_DEV_PARENT_EMAIL=demo@openguard.test` thì coi mọi request của phụ huynh là của tài khoản demo; không đặt biến này thì các API "cần đăng nhập" luôn trả `401 not_authenticated`.
 
 ---
 
@@ -230,3 +249,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 
 - 02/12 — bản bộ khung: chỉ có `GET /policy`, `GET /`, `POST /` (Thắng).
 - 05/12 — thêm policy theo trẻ, chữ ký Ed25519, ghép đôi, heartbeat dưới `/api/v1` (Thắng).
+- 06/12 — ghép đôi chạy thật: thêm `DELETE /api/v1/devices/{id}`, hạn refresh 30 ngày, giới hạn tần suất, lỗi `422 invalid_request` (Thắng).
