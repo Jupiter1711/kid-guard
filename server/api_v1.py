@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -68,13 +69,18 @@ def current_parent(db: DB) -> Parent:
     return parent
 
 
-def current_device(request: Request, db: DB) -> Device:
+bearer_scheme = HTTPBearer(auto_error=False)  # hiện nút "Authorize" trên trang /docs
+
+
+def current_device(
+    db: DB,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> Device:
     """Dùng cho API của agent (heartbeat, policy): header Authorization: Bearer <access>."""
-    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    if creds is None or not creds.credentials:
         raise ApiError(401, "invalid_token", "Thiếu header Authorization: Bearer")
     try:
-        return devices.device_from_access_token(db, token)
+        return devices.device_from_access_token(db, creds.credentials)
     except devices.DeviceAuthError as e:
         raise ApiError(401, e.code, e.detail) from None
 
