@@ -11,8 +11,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from server import devices
-from server.crud import get_child_of_parent, get_device_of_parent
+from server import devices, signing
+from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
 from server.db import get_db
 from server.models import Device, Parent
 from server.ratelimit import RateLimiter
@@ -163,3 +163,18 @@ def refresh(body: RefreshIn, request: Request, db: DB):
     except devices.DeviceAuthError as e:
         raise ApiError(401, e.code, e.detail) from None
     return _token_response(tokens)
+
+
+# ---------- Policy đã ký (phía agent) ----------
+
+
+@router.get("/policy")
+def get_signed_policy(db: DB, device: CurrentDevice):
+    row = policy_for_device(db, device.id)
+    if row is None:
+        raise ApiError(404, "not_found", "Trẻ chưa có policy")
+    try:
+        key = signing.load_private_key()
+    except signing.SigningKeyMissing as e:
+        raise ApiError(503, "signing_key_missing", str(e)) from None
+    return signing.sign_policy(signing.policy_document(row), key)
