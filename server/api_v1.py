@@ -2,7 +2,7 @@
 
 import os
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from server import devices, signing
+from server import devices, heartbeat, signing
 from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
 from server.db import get_db
 from server.models import Device, Parent
@@ -184,3 +184,47 @@ def get_signed_policy(db: DB, device: CurrentDevice):
     except signing.SigningKeyMissing as e:
         raise ApiError(503, "signing_key_missing", str(e)) from None
     return signing.sign_policy(signing.policy_document(row), key)
+
+
+# ---------- Heartbeat + lệnh (phía agent và phụ huynh) ----------
+
+
+class HeartbeatIn(BaseModel):
+    policy_version: int = Field(ge=0)
+    used_sec_today: int = Field(ge=0, le=86400)
+    state: Literal["active", "idle", "locked"]
+    agent_time: datetime
+    acked_commands: list[str] = Field(default_factory=list, max_length=100)
+
+
+@router.post("/heartbeat")
+def post_heartbeat(body: HeartbeatIn, db: DB, device: CurrentDevice):
+    return heartbeat.process_heartbeat(
+        db,
+        device,
+        policy_version=body.policy_version,
+        used_sec_today=body.used_sec_today,
+        state=body.state,
+        agent_time=body.agent_time,
+        acked_commands=body.acked_commands,
+    )
+
+
+class CommandIn(BaseModel):
+    type: Literal["lock_now", "unlock", "add_minutes"]
+    value: int | None = Field(default=None, ge=1, le=heartbeat.ADD_MINUTES_MAX)
+
+
+@router.post("/devices/{device_id}/commands", status_code=201)
+def create_command(
+    device_id: str, body: CommandIn, request: Request, db: DB, parent: CurrentParent
+):
+    device = get_device_of_parent(db, parent.id, device_id)  # chống IDOR
+    if device is None or device.revoked_at is not None:
+        raise ApiError(404, "not_found", "Không tìm thấy thiết bị")
+    if (body.type == "add_minutes") != (body.value is not None):
+        raise ApiError(422, "invalid_request", "Chỉ add_minutes mới có value (số phút 1–240)")
+    cmd = heartbeat.enqueue_command(
+        db, device, body.type, body.value, parent.id, client_ip(request)
+    )
+    return {"id": heartbeat.command_id(cmd), "type": cmd.type, "value": cmd.value}

@@ -133,6 +133,24 @@ class Command(Base):
     acked_at: Mapped[datetime | None]
 
 
+class DeviceStatus(Base):
+    """Trạng thái mới nhất agent báo qua heartbeat (1 dòng / thiết bị, ghi đè mỗi 60 giây).
+
+    Bảng riêng thay vì thêm cột vào `devices` để database cũ không phải tạo lại.
+    """
+
+    __tablename__ = "device_status"
+
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    state: Mapped[str] = mapped_column(String(8))  # active | idle | locked
+    used_sec_today: Mapped[int]
+    policy_version: Mapped[int]
+    clock_skew_sec: Mapped[int]  # giờ agent - giờ server; lệch nhiều = có thể chỉnh đồng hồ
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class AuditLog(Base):
     """Ai, lúc nào, từ IP nào, giá trị cũ và mới (F4). Trẻ được xem (NT5)."""
 
