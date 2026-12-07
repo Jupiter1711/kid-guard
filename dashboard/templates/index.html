@@ -1,31 +1,78 @@
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenGuard Kids · Phụ huynh</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 32px auto; padding: 0 16px; color: #222; }
-    h1 { font-size: 22px; margin-bottom: 4px; }
-    .muted { color: #666; font-size: 14px; }
-    label { display: block; font-weight: 600; margin-top: 20px; }
-    input, textarea { width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; margin-top: 6px; border: 1px solid #bbb; border-radius: 6px; }
-    textarea { min-height: 120px; }
-    button { margin-top: 20px; font-size: 16px; padding: 10px 20px; border: 0; border-radius: 6px; background: #2f6f4f; color: #fff; cursor: pointer; }
-  </style>
-</head>
-<body>
-  <h1>Luật dùng máy của con</h1>
-  <p class="muted">Phiên bản luật hiện tại: <b>{{ policy.version }}</b> · <a href="/policy">xem dạng JSON</a></p>
+{% extends "base.html" %}
+{% block body %}
+  <div class="row">
+    <h1>Xin chào</h1>
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="link">Đăng xuất</button>
+    </form>
+  </div>
+  <p class="muted">{{ parent.email }}</p>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
 
+  {% if pairing %}
+  <div class="card">
+    <p>Mã ghép máy cho <b>{{ pairing.child.name }}</b> (dùng 1 lần, hết hạn lúc {{ pairing.until }}):</p>
+    <div class="code">{{ pairing.code }}</div>
+    <p class="muted">Nhập mã này vào agent trên máy của con. Đây là bước bố mẹ đồng ý cho ứng dụng quản lý máy.</p>
+  </div>
+  {% endif %}
+
+  <h2>Các con</h2>
+  {% for item in children %}
+  <div class="card">
+    <div class="row">
+      <div>
+        <b>{{ item.child.name }}</b>{% if item.child.birth_year %} · sinh {{ item.child.birth_year }}{% endif %}
+        <div class="muted">Luật phiên bản {{ item.policy.version if item.policy else 0 }}</div>
+      </div>
+      <form method="post" action="/children/{{ item.child.id }}/pairing-code" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="small">Tạo mã ghép máy</button>
+      </form>
+    </div>
+    {% if item.devices %}
+    <ul>
+      {% for d in item.devices %}
+      <li class="row">
+        <span>
+          {{ d.device.name }}
+          <span class="muted">
+            {% if d.status %}· {{ d.status.state }} · đã dùng {{ (d.status.used_sec_today // 60) }} phút{% else %}· chưa gửi heartbeat{% endif %}
+          </span>
+        </span>
+        <form method="post" action="/devices/{{ d.device.id }}/revoke" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="small danger">Gỡ</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Chưa ghép máy nào.</p>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="muted">Chưa có trẻ nào. Thêm ở dưới.</p>
+  {% endfor %}
+
+  <form method="post" action="/children">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="name">Thêm con: tên gọi</label>
+    <input id="name" name="name" maxlength="50" required>
+    <label for="birth_year">Năm sinh (không bắt buộc)</label>
+    <input id="birth_year" name="birth_year" type="number" min="2005" max="2030">
+    <button type="submit">Thêm</button>
+  </form>
+
+  <h2>Luật bộ khung (agent cũ, bỏ ở Sprint 2)</h2>
+  <p class="muted">Phiên bản: <b>{{ policy.version }}</b> · <a href="/policy">xem dạng JSON</a></p>
   <form method="post" action="/">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="quota">Thời gian được dùng mỗi ngày (phút)</label>
     <input id="quota" name="quota_minutes" type="number" min="1" max="1440" value="{{ policy.quota_minutes }}" required>
-
     <label for="domains">Tên miền bị chặn (mỗi dòng một tên miền)</label>
     <textarea id="domains" name="blocked_domains" placeholder="example.com">{{ policy.blocked_domains | join('\n') }}</textarea>
-
     <button type="submit">Lưu luật</button>
   </form>
-</body>
-</html>
+{% endblock %}

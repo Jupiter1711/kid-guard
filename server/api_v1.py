@@ -1,18 +1,16 @@
 """Các API dưới /api/v1 (docs/API.md). Lỗi luôn trả {"error": ..., "detail": ...}."""
 
-import os
 from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from server import devices, heartbeat, signing
+from server import auth, devices, heartbeat, signing
 from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
 from server.db import get_db
 from server.models import Device, Parent
@@ -55,18 +53,27 @@ DB = Annotated[Session, Depends(get_db)]
 # ---------- Ai đang gọi ----------
 
 
-def current_parent(db: DB) -> Parent:
-    """TẠM THỜI cho tới khi xong task Đăng nhập (F5).
+csrf_header = APIKeyHeader(name="X-CSRF-Token", auto_error=False)  # ô CSRF trên /docs
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
-    Chỉ khi đặt biến môi trường OGK_DEV_PARENT_EMAIL thì server coi mọi request là
-    của phụ huynh đó. Không đặt thì luôn 401. Task đăng nhập sẽ thay hàm này bằng
-    kiểm tra cookie phiên, các endpoint bên dưới không phải sửa.
+
+def current_parent(
+    request: Request,
+    db: DB,
+    csrf: Annotated[str | None, Depends(csrf_header)],
+) -> Parent:
+    """Phụ huynh đang đăng nhập, đọc từ cookie phiên (F5).
+
+    Mọi request GHI (POST/PUT/PATCH/DELETE) còn phải gửi header X-CSRF-Token đúng
+    với phiên, nếu không trả 403. Lấy token bằng GET /api/v1/me.
     """
-    email = os.environ.get("OGK_DEV_PARENT_EMAIL")
-    parent = db.scalar(select(Parent).where(Parent.email == email)) if email else None
-    if parent is None:
+    session = auth.get_session(db, request.cookies.get(auth.SESSION_COOKIE))
+    if session is None:
         raise ApiError(401, "not_authenticated", "Phụ huynh chưa đăng nhập")
-    return parent
+    if request.method not in SAFE_METHODS and not auth.csrf_ok(session, csrf):
+        raise ApiError(403, "csrf_failed", "Thiếu hoặc sai X-CSRF-Token")
+    request.state.web_session = session
+    return db.get(Parent, session.parent_id)
 
 
 bearer_scheme = HTTPBearer(auto_error=False)  # hiện nút "Authorize" trên trang /docs
@@ -87,6 +94,17 @@ def current_device(
 
 CurrentParent = Annotated[Parent, Depends(current_parent)]
 CurrentDevice = Annotated[Device, Depends(current_device)]
+
+
+@router.get("/me")
+def me(request: Request, parent: CurrentParent):
+    """Thông tin phụ huynh đang đăng nhập + csrf_token để gọi các API ghi."""
+    return {
+        "parent_id": parent.id,
+        "email": parent.email,
+        "csrf_token": request.state.web_session.csrf_token,
+    }
+
 
 # ---------- Ghép đôi (phía phụ huynh) ----------
 

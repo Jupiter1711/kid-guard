@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Đăng ký · OpenGuard Kids{% endblock %}
+{% block body %}
+  <h1>Tạo tài khoản phụ huynh</h1>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <form method="post" action="/register">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="username" value="{{ email }}" required>
+    <label for="password">Mật khẩu (ít nhất 10 ký tự)</label>
+    <input id="password" name="password" type="password" minlength="10" autocomplete="new-password" required>
+    <label for="password2">Nhập lại mật khẩu</label>
+    <input id="password2" name="password2" type="password" minlength="10" autocomplete="new-password" required>
+    <button type="submit">Tạo tài khoản</button>
+  </form>
+  <p class="muted">Đã có tài khoản? <a href="/login">Đăng nhập</a></p>
+{% endblock %}
