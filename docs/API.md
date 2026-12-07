@@ -144,6 +144,22 @@ payload = json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii
 
 ---
 
+## 2b. Đăng nhập phụ huynh (F5)
+
+Các API ghi "cần đăng nhập" dùng **cookie phiên** do trang web đặt khi phụ huynh đăng nhập. Agent không dùng cookie (agent dùng Bearer token, mục 3).
+
+| Đường dẫn | Việc |
+| --- | --- |
+| `GET/POST /login` | Trang đăng nhập (email + mật khẩu) |
+| `GET/POST /register` | Tạo tài khoản, mật khẩu ≥ 10 ký tự |
+| `POST /logout` | Đăng xuất: **xóa phiên phía server** rồi xóa cookie |
+| `GET /api/v1/me` | `{"parent_id", "email", "csrf_token"}` của phụ huynh đang đăng nhập |
+
+- Cookie `ogk_session`: `HttpOnly`, `SameSite=Lax`, hạn 12 giờ, có `Secure` khi chạy HTTPS (Sprint 2 bật TLS). Server chỉ lưu bản băm của cookie.
+- Mật khẩu băm **Argon2id**. Sai 5 lần liên tiếp → tài khoản khóa 15 phút (`423`). Mỗi IP tối đa 20 lần đăng nhập / 15 phút (`429`).
+- **CSRF:** mọi request ghi (`POST/PUT/PATCH/DELETE`) của phụ huynh phải gửi header `X-CSRF-Token` = `csrf_token` lấy từ `GET /api/v1/me`. Thiếu hoặc sai → `403 csrf_failed`. Form trên dashboard gửi sẵn trường ẩn `csrf_token`.
+- Chưa đăng nhập hoặc phiên hết hạn → `401 not_authenticated` (API) hoặc chuyển về `/login` (trang web).
+
 ## 3. Ghép đôi thiết bị (enrollment)
 
 ### 3.1. `POST /api/v1/pairing-codes` — phụ huynh tạo mã (cần đăng nhập)
@@ -198,7 +214,6 @@ Access token hết hạn → `401 token_expired` → agent gọi refresh rồi t
 Trả `204`. Mọi token của máy bị thu hồi ngay; lần gọi kế tiếp của agent nhận `401 revoked`.
 Lỗi: `404 not_found` khi thiết bị không thuộc phụ huynh đang đăng nhập (chống IDOR) hoặc đã gỡ.
 
-> **Tạm thời trong Sprint 1:** chưa có đăng nhập. Server chạy với biến môi trường `OGK_DEV_PARENT_EMAIL=demo@openguard.test` thì coi mọi request của phụ huynh là của tài khoản demo; không đặt biến này thì các API "cần đăng nhập" luôn trả `401 not_authenticated`.
 
 ---
 
@@ -289,3 +304,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 06/12 — ghép đôi chạy thật: thêm `DELETE /api/v1/devices/{id}`, hạn refresh 30 ngày, giới hạn tần suất, lỗi `422 invalid_request` (Thắng).
 - 06/12 — chữ ký policy chạy thật: `GET /api/v1/policy`, bộ mẫu `docs/policy_signing_vectors.json`, lệnh `python -m server.signing init` (Thắng).
 - 07/12 — heartbeat chạy thật: ràng buộc trường, lệnh hết hạn sau 24 giờ, thêm `POST /api/v1/devices/{id}/commands` (Thắng).
+- 07/12 — đăng nhập phụ huynh F5 (mục 2b): bỏ chế độ tạm `OGK_DEV_PARENT_EMAIL`, thêm cookie phiên, CSRF, `GET /api/v1/me` (Thắng).

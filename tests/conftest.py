@@ -1,11 +1,14 @@
 import pytest
+from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
-from server import api_v1
+from server import api_v1, auth, legacy, web
 from server.db import get_db, init_db, make_engine
 from server.main import app
 from server.models import Child, Parent
+
+PASSWORDS = {"a@example.test": "mat-khau-cua-A-2026", "b@example.test": "mat-khau-cua-B-2026"}
 
 
 @pytest.fixture
@@ -22,28 +25,53 @@ def db(db_session_factory):
 
 
 @pytest.fixture
-def client(db_session_factory, monkeypatch):
-    """TestClient dùng database tạm; không dùng `with` nên không đụng ogk.db thật."""
+def client(db_session_factory, tmp_path, monkeypatch):
+    """TestClient dùng database tạm; không dùng `with` nên không đụng ogk.db thật.
+
+    base_url https để cookie Secure được gửi như khi chạy thật có TLS.
+    """
 
     def override_get_db():
         with db_session_factory() as session:
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
-    api_v1.enroll_limiter.reset()
-    api_v1.refresh_limiter.reset()
-    yield TestClient(app)
+    monkeypatch.setattr(legacy, "DATA_FILE", tmp_path / "policy.json")
+    # Argon2id tham số nhẹ cho test chạy nhanh; code thật dùng tham số mặc định
+    monkeypatch.setattr(auth, "ph", PasswordHasher(time_cost=1, memory_cost=1024, parallelism=1))
+    for limiter in (
+        api_v1.enroll_limiter,
+        api_v1.refresh_limiter,
+        web.login_limiter,
+        web.register_limiter,
+    ):
+        limiter.reset()
+    yield TestClient(app, base_url="https://testserver")
     app.dependency_overrides.clear()
 
 
+def login_as(client, email, password=None):
+    """Đăng nhập qua form thật, rồi gắn X-CSRF-Token cho các API ghi."""
+    client.cookies.clear()
+    client.headers.pop("X-CSRF-Token", None)
+    r = client.post(
+        "/login",
+        data={"email": email, "password": password or PASSWORDS[email]},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    client.headers["X-CSRF-Token"] = client.get("/api/v1/me").json()["csrf_token"]
+    return r
+
+
 @pytest.fixture
-def two_families(db, monkeypatch):
-    """Phụ huynh A (đang "đăng nhập") có 2 trẻ; phụ huynh B có 1 trẻ."""
-    a = Parent(email="a@example.test", password_hash="x")
+def two_families(db, client):
+    """Phụ huynh A (đang đăng nhập) có 2 trẻ; phụ huynh B có 1 trẻ."""
+    a = Parent(email="a@example.test", password_hash=auth.ph.hash(PASSWORDS["a@example.test"]))
     a.children = [Child(name="An"), Child(name="Bình")]
-    b = Parent(email="b@example.test", password_hash="x")
+    b = Parent(email="b@example.test", password_hash=auth.ph.hash(PASSWORDS["b@example.test"]))
     b.children = [Child(name="Cúc")]
     db.add_all([a, b])
     db.commit()
-    monkeypatch.setenv("OGK_DEV_PARENT_EMAIL", "a@example.test")
+    login_as(client, "a@example.test")
     return a, b

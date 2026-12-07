@@ -3,6 +3,7 @@ from datetime import timedelta
 from server.devices import DeviceAuthError, device_from_access_token
 from server.models import AuditLog, Device, DeviceToken, PairingCode
 from server.security import PAIRING_ALPHABET, sha256_hex
+from tests.conftest import login_as
 
 FP = "a" * 64  # giả lập sha256 của MachineGuid
 
@@ -43,8 +44,8 @@ def test_cannot_create_code_for_other_parents_child(client, two_families):
     assert r.json()["error"] == "not_found"
 
 
-def test_not_logged_in_is_401(client, two_families, monkeypatch):
-    monkeypatch.delenv("OGK_DEV_PARENT_EMAIL")
+def test_not_logged_in_is_401(client, two_families):
+    client.cookies.clear()
     r = client.post("/api/v1/pairing-codes", json={"child_id": 1})
     assert r.status_code == 401
     assert r.json()["error"] == "not_authenticated"
@@ -154,11 +155,11 @@ def test_revoke_device(client, db, two_families):
     assert db.query(AuditLog).filter_by(action="device.revoke").count() == 1
 
 
-def test_cannot_revoke_other_parents_device(client, db, two_families, monkeypatch):
+def test_cannot_revoke_other_parents_device(client, db, two_families):
     _, b = two_families
-    monkeypatch.setenv("OGK_DEV_PARENT_EMAIL", "b@example.test")
+    login_as(client, "b@example.test")
     dev_b = enroll(client, make_code(client, b.children[0].id)).json()["device_id"]
-    monkeypatch.setenv("OGK_DEV_PARENT_EMAIL", "a@example.test")
+    login_as(client, "a@example.test")
     assert client.delete(f"/api/v1/devices/{dev_b}").status_code == 404
 
 
