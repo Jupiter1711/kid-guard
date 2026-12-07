@@ -33,6 +33,22 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy
 
+## Thử ghép đôi thiết bị (tạm thời, khi chưa có đăng nhập)
+
+Chạy server với tài khoản demo đóng vai phụ huynh đã đăng nhập:
+
+```
+set OGK_DEV_PARENT_EMAIL=demo@openguard.test
+python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Mở http://127.0.0.1:8000/docs (Swagger), lần lượt gọi:
+
+1. `POST /api/v1/pairing-codes` với `{"child_id": 1}` → nhận mã 8 ký tự.
+2. `POST /api/v1/enroll` với mã đó, `device_name`, `fingerprint` (chuỗi ≥ 16 ký tự) → nhận `device_id` và cặp token.
+3. `POST /api/v1/token/refresh` → nhận cặp token mới.
+4. `DELETE /api/v1/devices/{device_id}` → gỡ máy; refresh lại sẽ nhận `401 revoked`.
+
 ## Chạy agent trong máy ảo
 
 Agent hiện là script Python chạy bằng tài khoản của trẻ (`be`), chưa phải Windows Service. Không cần cài thêm thư viện.
