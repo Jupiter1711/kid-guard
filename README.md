@@ -43,6 +43,10 @@ python C:\ogk\agent\agent.py
 
 Agent đọc luật từ `http://10.0.2.2:8000` mỗi 10 giây. Đổi địa chỉ server bằng biến môi trường `OGK_SERVER`.
 
+Agent dùng giờ Việt Nam (UTC+7). Với policy có `time`, Agent chọn `quota_weekday_min` từ thứ Hai đến thứ Sáu và `quota_weekend_min` vào thứ Bảy, Chủ nhật. Mỗi hàng của `schedule` gồm 48 ô nửa giờ, theo thứ tự từ 00:00. Ô `0` khóa ngay ở lần kiểm tra tiếp theo, ô `1` cho dùng trong quota. Khi hết quota, Agent dùng `grace_sec` (mặc định 60 giây). Với `idle_limit_sec` dương, Agent dừng đếm khi idle đạt ngưỡng (mặc định 300 giây). Giá trị 0 cho phép đếm suốt thời gian phiên mở khóa. Các mốc trong `warn_before_min` tính bằng phút còn lại (mặc định 10, 5, 1). Danh sách rỗng tắt cảnh báo trước giờ. Dashboard hiển thị hai quota riêng khi có `time`. Với luật demo, một quota chung áp dụng cả tuần.
+
+Nếu chép Agent thủ công vào Windows, chép cả `agent.py` và `time_policy.py` vào cùng thư mục. Có thể kiểm tra các mốc lịch trên Ubuntu từ gốc repo bằng `.venv/bin/python -m unittest discover -s tests`.
+
 ## Chạy DNS proxy trong máy ảo
 
 DNS proxy chặn tên miền theo luật của server, kể cả tên miền con. Tên miền bị chặn được trả về `127.0.0.2`, nơi proxy phục vụ một trang giải thích lý do chặn. Không cần cài thêm thư viện.
