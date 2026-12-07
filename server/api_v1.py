@@ -7,12 +7,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from server import devices
-from server.crud import get_child_of_parent, get_device_of_parent
+from server import devices, signing
+from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
 from server.db import get_db
 from server.models import Device, Parent
 from server.ratelimit import RateLimiter
@@ -68,13 +69,18 @@ def current_parent(db: DB) -> Parent:
     return parent
 
 
-def current_device(request: Request, db: DB) -> Device:
+bearer_scheme = HTTPBearer(auto_error=False)  # hiện nút "Authorize" trên trang /docs
+
+
+def current_device(
+    db: DB,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> Device:
     """Dùng cho API của agent (heartbeat, policy): header Authorization: Bearer <access>."""
-    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    if creds is None or not creds.credentials:
         raise ApiError(401, "invalid_token", "Thiếu header Authorization: Bearer")
     try:
-        return devices.device_from_access_token(db, token)
+        return devices.device_from_access_token(db, creds.credentials)
     except devices.DeviceAuthError as e:
         raise ApiError(401, e.code, e.detail) from None
 
@@ -163,3 +169,18 @@ def refresh(body: RefreshIn, request: Request, db: DB):
     except devices.DeviceAuthError as e:
         raise ApiError(401, e.code, e.detail) from None
     return _token_response(tokens)
+
+
+# ---------- Policy đã ký (phía agent) ----------
+
+
+@router.get("/policy")
+def get_signed_policy(db: DB, device: CurrentDevice):
+    row = policy_for_device(db, device.id)
+    if row is None:
+        raise ApiError(404, "not_found", "Trẻ chưa có policy")
+    try:
+        key = signing.load_private_key()
+    except signing.SigningKeyMissing as e:
+        raise ApiError(503, "signing_key_missing", str(e)) from None
+    return signing.sign_policy(signing.policy_document(row), key)
