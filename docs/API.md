@@ -216,7 +216,13 @@ Gửi:
   "acked_commands": ["cmd_12"]
 }
 ```
-`state` ∈ `active | idle | locked`.
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `policy_version` | int ≥ 0 | Version policy agent đang áp (0 = chưa có) |
+| `used_sec_today` | int 0–86400 | Số giây đã dùng hôm nay theo bộ đếm của agent |
+| `state` | `active \| idle \| locked` | Trạng thái máy lúc gửi |
+| `agent_time` | ISO 8601 | Giờ trên máy trẻ. Server lưu độ lệch so với giờ server để phát hiện chỉnh đồng hồ |
+| `acked_commands` | list[str], tối đa 100 | `id` các lệnh đã làm xong. `id` sai hoặc của máy khác thì server bỏ qua |
 
 Trả `200`:
 ```json
@@ -233,7 +239,20 @@ Trả `200`:
 - `server_time`: agent dùng để chống chỉnh đồng hồ (D3, Minh làm ở Sprint 2).
 - `policy_version` khác bản agent đang có → agent gọi `GET /api/v1/policy`.
 - `commands[].type` ∈ `lock_now | unlock | add_minutes`. Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
+- Agent có thể nhận lại một lệnh đã làm (nếu heartbeat chứa ack bị mất), nên agent phải **nhớ `id` đã làm** để không cộng giờ hai lần.
+- Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua).
+- Không có policy nào cho trẻ thì `policy_version` = 0.
+- Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `422 invalid_request`.
 - Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây; heartbeat vẫn là đường dự phòng.
+
+### `POST /api/v1/devices/{device_id}/commands` — phụ huynh gửi lệnh (cần đăng nhập)
+
+Gửi: `{"type": "add_minutes", "value": 15}` hoặc `{"type": "lock_now"}` / `{"type": "unlock"}`.
+Trả `201`: `{"id": "cmd_13", "type": "add_minutes", "value": 15}`.
+
+- Chỉ `add_minutes` có `value` (1–240 phút); hai lệnh còn lại không gửi `value`.
+- Lỗi: `404 not_found` (máy không thuộc phụ huynh hoặc đã gỡ), `422 invalid_request`.
+- Lệnh được ghi audit log. Sprint 2 sẽ đẩy thêm qua WebSocket; endpoint này giữ nguyên.
 
 ### `GET /api/v1/policy` (Bearer)
 
@@ -269,3 +288,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 05/12 — thêm policy theo trẻ, chữ ký Ed25519, ghép đôi, heartbeat dưới `/api/v1` (Thắng).
 - 06/12 — ghép đôi chạy thật: thêm `DELETE /api/v1/devices/{id}`, hạn refresh 30 ngày, giới hạn tần suất, lỗi `422 invalid_request` (Thắng).
 - 06/12 — chữ ký policy chạy thật: `GET /api/v1/policy`, bộ mẫu `docs/policy_signing_vectors.json`, lệnh `python -m server.signing init` (Thắng).
+- 07/12 — heartbeat chạy thật: ràng buộc trường, lệnh hết hạn sau 24 giờ, thêm `POST /api/v1/devices/{id}/commands` (Thắng).
