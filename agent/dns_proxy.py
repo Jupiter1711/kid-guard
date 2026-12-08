@@ -41,7 +41,8 @@ def poll_policy():
     global blocked, policy_version
     while True:
         try:
-            with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:
+            # SERVER comes from our own config (http/https only); replaced in G2
+            with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:  # noqa: S310
                 policy = json.loads(response.read().decode("utf-8"))
             if policy.get("version") != policy_version:
                 web = policy.get("web", policy)
@@ -61,10 +62,10 @@ def parse_question(packet):
     offset = 12
     while packet[offset] != 0:
         length = packet[offset]
-        labels.append(packet[offset + 1:offset + 1 + length].decode("ascii", "replace"))
+        labels.append(packet[offset + 1 : offset + 1 + length].decode("ascii", "replace"))
         offset += 1 + length
     offset += 1
-    qtype, _ = struct.unpack("!HH", packet[offset:offset + 4])
+    qtype, _ = struct.unpack("!HH", packet[offset : offset + 4])
     return ".".join(labels).lower(), qtype, offset + 4
 
 
@@ -129,11 +130,13 @@ def main():
         sock.ioctl(socket.SIO_UDP_CONNRESET, False)
     sock.bind(LISTEN)
     sock.settimeout(1)
-    log(f"DNS proxy on {LISTEN[0]}:{LISTEN[1]}, upstream {UPSTREAM[0]}, block page on http://{SINKHOLE}:{BLOCK_PAGE_PORT}")
+    log(
+        f"DNS proxy on {LISTEN[0]}:{LISTEN[1]}, upstream {UPSTREAM[0]}, block page on http://{SINKHOLE}:{BLOCK_PAGE_PORT}"
+    )
     while True:
         try:
             query, client = sock.recvfrom(4096)
-        except (socket.timeout, ConnectionResetError):
+        except (TimeoutError, ConnectionResetError):
             continue
         threading.Thread(target=handle, args=(sock, query, client), daemon=True).start()
 
