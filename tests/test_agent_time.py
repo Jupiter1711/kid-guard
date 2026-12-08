@@ -104,8 +104,11 @@ class AgentTimeTests(unittest.TestCase):
     def test_footer_domain_source(self):
         self.start_agent()
         self.agent.policy["blocked_domains"] = ["old.test"]
-        for web, expected in ((None, "old.test"), ({"blocked_domains": ["a.test"]}, "a.test"),
-                              ({"blocked_domains": []}, "chưa có")):
+        for web, expected in (
+            (None, "old.test"),
+            ({"blocked_domains": ["a.test"]}, "a.test"),
+            ({"blocked_domains": []}, "chưa có"),
+        ):
             if web is not None:
                 self.agent.policy["web"] = web
             self.agent.show_footer(3)
@@ -142,7 +145,11 @@ class AgentTimeTests(unittest.TestCase):
         self.assertEqual(self.agent.used, 120)
 
     def test_reject_invalid_time_settings(self):
-        for overrides in ({"idle_limit_sec": -1}, {"idle_limit_sec": True},
-                          {"warn_before_min": "2"}, {"warn_before_min": [False]}):
+        for overrides in (
+            {"idle_limit_sec": -1},
+            {"idle_limit_sec": True},
+            {"warn_before_min": "2"},
+            {"warn_before_min": [False]},
+        ):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 TimePolicy.from_policy({"time": {**self.settings, **overrides}})

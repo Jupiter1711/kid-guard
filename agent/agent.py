@@ -9,9 +9,9 @@ from datetime import datetime
 from pathlib import Path
 
 if __package__:
-    from .time_policy import TimePolicy, VIETNAM
+    from .time_policy import VIETNAM, TimePolicy
 else:
-    from time_policy import TimePolicy, VIETNAM
+    from time_policy import VIETNAM, TimePolicy
 
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
@@ -81,12 +81,14 @@ class Agent:
     def __init__(self, root):
         self.root = root
         saved = load_state()
-        self.policy = saved.get("policy") or {
-            "version": 0,
-            "quota_minutes": 90,
-            "blocked_domains": [],
-        }
-        self.day = saved.get("day", date.today().isoformat())
+        self.policy = saved.get("policy")
+        try:
+            self.time_policy = TimePolicy.from_policy(self.policy)
+        except ValueError:
+            self.policy = {"version": 0, "quota_minutes": 90, "blocked_domains": []}
+            self.time_policy = TimePolicy.from_policy(self.policy)
+        self.day = saved.get("day", datetime.now(VIETNAM).date().isoformat())
+        self.latest_policy = None
         self.used = float(saved.get("used_seconds", 0))
         self.online = None
         self.warned = set()
@@ -214,11 +216,15 @@ class Agent:
             self.locked_once = True
             lock_screen()
 
-    def show_footer(self):
-        domains = self.policy.get("blocked_domains", [])
-        blocked = ", ".join(domains) if domains else "chưa có"
+    def show_footer(self, minutes):
+        web = self.policy.get("web", self.policy)
+        domains = web.get("blocked_domains", []) if isinstance(web, dict) else None
+        if isinstance(domains, list) and all(isinstance(name, str) for name in domains):
+            blocked = ", ".join(domains) or "chưa có"
+        else:
+            blocked = "danh sách không hợp lệ"
         self.rule.config(
-            text=f"Bố mẹ cho phép {self.policy['quota_minutes']} phút/ngày · trang bị chặn: {blocked} · luật v{self.policy.get('version', 0)}"
+            text=f"Bố mẹ cho phép {minutes} phút hôm nay · Miền chặn theo luật: {blocked} · luật v{self.policy.get('version', 0)}"
         )
         if self.online is None:
             self.net.config(text="Đang kết nối tới server...")

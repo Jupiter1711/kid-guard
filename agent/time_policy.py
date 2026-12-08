@@ -1,4 +1,5 @@
 """Daily quotas and half-hour slots in Vietnamese civil time."""
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -39,9 +40,12 @@ class TimePolicy:
         for minutes in (weekday, weekend):
             if type(minutes) is not int or not 0 <= minutes <= 1440:
                 raise ValueError("Quota phải là số nguyên từ 0 đến 1440 phút")
-        if not isinstance(rows, (list, tuple)) or len(rows) != 7 or any(
-            not isinstance(row, str) or len(row) != 48 or set(row) - {"0", "1"}
-            for row in rows
+        if (
+            not isinstance(rows, (list, tuple))
+            or len(rows) != 7
+            or any(
+                not isinstance(row, str) or len(row) != 48 or set(row) - {"0", "1"} for row in rows
+            )
         ):
             raise ValueError("Lịch cần 7 chuỗi, mỗi chuỗi có 48 ký tự 0 hoặc 1")
         if type(grace) is not int or grace < 0:

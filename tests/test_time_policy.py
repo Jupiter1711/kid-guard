@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from agent.time_policy import OPEN_WEEK, VIETNAM, TimePolicy
 
@@ -38,7 +38,7 @@ class TimePolicyTests(unittest.TestCase):
 
     def test_weekend_starts_at_vietnam_midnight(self):
         rules = TimePolicy.from_policy({"time": self.settings})
-        friday = datetime(2026, 12, 4, 16, 59, 59, tzinfo=timezone.utc)
+        friday = datetime(2026, 12, 4, 16, 59, 59, tzinfo=UTC)
         self.assertEqual(rules.evaluate(friday, 179)[0], 3)
         self.assertEqual(rules.evaluate(friday + timedelta(seconds=1), 0)[0], 10)
 
@@ -53,9 +53,12 @@ class TimePolicyTests(unittest.TestCase):
 
     def test_invalid_policy(self):
         for override in (
-            {"quota_weekday_min": True}, {"quota_weekend_min": 1441},
-            {"grace_sec": -1}, {"schedule": ["1" * 48] * 6},
-            {"schedule": ["1" * 47] * 7}, {"schedule": ["1" * 47 + "x"] * 7},
+            {"quota_weekday_min": True},
+            {"quota_weekend_min": 1441},
+            {"grace_sec": -1},
+            {"schedule": ["1" * 48] * 6},
+            {"schedule": ["1" * 47] * 7},
+            {"schedule": ["1" * 47 + "x"] * 7},
         ):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 TimePolicy.from_policy({"time": dict(self.settings, **override)})

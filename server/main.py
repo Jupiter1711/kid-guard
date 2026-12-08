@@ -56,7 +56,9 @@ def update_policy(
             raise HTTPException(409, "Cấu hình quota đã thay đổi. Hãy tải lại trang.")
         if quota_weekday_min is None or quota_weekend_min is None:
             raise HTTPException(422, "Cần nhập cả quota ngày thường và cuối tuần.")
-        policy["time"].update(quota_weekday_min=quota_weekday_min, quota_weekend_min=quota_weekend_min)
+        policy["time"].update(
+            quota_weekday_min=quota_weekday_min, quota_weekend_min=quota_weekend_min
+        )
     else:
         if quota_weekday_min is not None or quota_weekend_min is not None:
             raise HTTPException(409, "Cấu hình quota đã thay đổi. Hãy tải lại trang.")
