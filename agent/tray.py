@@ -33,6 +33,31 @@ def dialog(kind):
     root = tk.Tk()
     root.withdraw()
     try:
+        if kind == "today":
+            today = status("/today")
+            minutes, seconds = divmod(today.get("used_seconds", 0), 60)
+            rows = [
+                f"Đã dùng {minutes} phút {seconds} giây",
+                today.get("title", "Đang tải"),
+                "",
+                "Các lần bị chặn",
+            ]
+            rows.extend(f"{label} · {count} lần" for label, count in today["blocks"].items())
+            if not today["blocks"]:
+                rows.append("Chưa có lần chặn nào được ghi nhận.")
+            messagebox.showinfo("Hôm nay em đã dùng gì?", "\n".join(rows))
+            return
+        if kind == "privacy":
+            current = status()
+            text = "Máy tính giờ sử dụng để áp dụng lịch và lưu số lần bị chặn trên máy. Máy kiểm tra tên và mã băm ứng dụng để áp dụng luật. "
+            if current.get("paired"):
+                text += "Khi có mạng, máy gửi giờ đã dùng, trạng thái phiên, phiên bản luật, giờ máy, sự kiện khóa và đổi giờ, cùng yêu cầu em gửi cho phụ huynh."
+            else:
+                text += "Máy chưa ghép hoặc đã bị gỡ. Yêu cầu chưa được gửi."
+            if not current.get("collecting"):
+                text += " Đang tạm dừng ghi hoạt động. Luật vẫn áp dụng."
+            messagebox.showinfo("Ứng dụng này ghi nhận gì về em?", text)
+            return
         if kind == "responses":
             labels = {"pending": "Đang chờ", "approved": "Đồng ý", "rejected": "Từ chối"}
             rows = [
@@ -75,6 +100,8 @@ def main():
     draw.line([(32, 12), (32, 32), (46, 40)], fill="white", width=5)
     icon = pystray.Icon("OpenGuardKids", image, "OpenGuard Kids")
     icon.menu = pystray.Menu(
+        pystray.MenuItem("Hôm nay em đã dùng gì?", lambda: dialog("today")),
+        pystray.MenuItem("Ứng dụng này ghi nhận gì về em?", lambda: dialog("privacy")),
         pystray.MenuItem("Xin thêm giờ", lambda: dialog("extra_time")),
         pystray.MenuItem("Báo chặn nhầm", lambda: dialog("false_block")),
         pystray.MenuItem("Phản hồi", lambda: dialog("responses")),

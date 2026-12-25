@@ -29,3 +29,13 @@ def test_migration_preserves_usage_once(tmp_path):
     store.put("usage", {"used_seconds": 95})
     Store(path).migrate({"used_seconds": 80})
     assert store.get("usage")["used_seconds"] == 95
+
+
+def test_local_summary_survives_ack_and_does_not_cross_days(tmp_path):
+    store = Store(tmp_path / "events.db")
+    store.record_block("2026-12-22", "Trò chơi")
+    store.record_block("2026-12-22", "Trò chơi")
+    store.record_block("2026-12-23", "Ngoài lịch")
+    store.flush(lambda _, body: {"accepted_ids": [e["event_id"] for e in body["events"]]})
+    assert store.summary("2026-12-22") == {"Trò chơi": 2}
+    assert store.summary("2026-12-23") == {"Ngoài lịch": 1}

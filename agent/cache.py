@@ -14,6 +14,7 @@ class Store:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS blocks(day TEXT,label TEXT,total INTEGER,PRIMARY KEY(day,label));
                 CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,body TEXT NOT NULL,state TEXT DEFAULT 'pending',message TEXT DEFAULT '');
             """)
 
@@ -118,3 +119,21 @@ class Store:
                         "UPDATE requests SET state=?,message=? WHERE id=? AND state='pending'",
                         (reply["state"], str(reply.get("message", ""))[:300], reply["id"]),
                     )
+
+    def record_block(self, day, label):
+        with self.transaction() as db:
+            db.execute(
+                """INSERT INTO blocks VALUES (?,?,1)
+                       ON CONFLICT(day,label) DO UPDATE SET total=total+1""",
+                (day, label),
+            )
+            db.execute("DELETE FROM blocks WHERE day < date(?, '-1 day')", (day,))
+
+    def summary(self, day):
+        with self.transaction() as db:
+            return dict(
+                db.execute(
+                    "SELECT label,total FROM blocks WHERE day=? ORDER BY total DESC LIMIT 20",
+                    (day,),
+                )
+            )

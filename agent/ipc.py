@@ -44,6 +44,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized():
             return
+        if self.path == "/today" and self.server.store:
+            current = self.server.status
+            return self.reply({**current, "blocks": self.server.store.summary(current.get("day"))})
         if self.path == "/requests" and self.server.store:
             return self.reply(self.server.store.requests())
         if self.path != "/status":
