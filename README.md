@@ -24,10 +24,13 @@ py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install -r server\requirements.txt
 python -m server.seed
+python -m server.signing init
 python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 `python -m server.seed` tạo database SQLite `server\data\ogk.db` và tài khoản demo `demo@openguard.test` / `demo-phuhuynh-2026` (2 trẻ, mỗi trẻ có chính sách mặc định cho 6–11 tuổi). Chạy lại nhiều lần cũng không sao. Muốn làm lại từ đầu thì xóa `server\data\ogk.db`.
+
+`python -m server.signing init` tạo khóa ký policy `server\data\signing_key.pem` (bí mật, không commit) và xuất khóa công khai `agent\server_pub.pem` cho agent. Chỉ máy chạy server demo mới commit file `server_pub.pem` này.
 
 - Dashboard phụ huynh: http://127.0.0.1:8000
 - Luật dạng JSON: http://127.0.0.1:8000/policy

@@ -124,7 +124,23 @@ payload = json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii
 - Server: `sig = private_key.sign(payload)` (thư viện `cryptography`).
 - Agent: `public_key.verify(sig, payload)`. Khóa công khai được **cài sẵn** vào agent (tệp `agent/server_pub.pem`) chứ không tải qua mạng.
 - `kid` để sau này đổi khóa. Sprint 1 chỉ có `k1`.
-- Thắng sẽ gửi kèm một **bộ mẫu kiểm thử** (policy + chữ ký + khóa công khai) để Minh viết phần kiểm chữ ký trước khi server xong.
+- **Bộ mẫu kiểm thử** cho agent: [`docs/policy_signing_vectors.json`](policy_signing_vectors.json). Gồm khóa công khai (khóa giả, chỉ để test), chuỗi chuẩn hóa mẫu và 5 trường hợp agent phải xử lý đúng:
+
+| Trường hợp | Agent phải |
+| --- | --- |
+| `valid` | Nhận |
+| `tampered_quota` (sửa quota sau khi ký) | Từ chối: sai chữ ký |
+| `signed_by_other_key` | Từ chối: sai chữ ký |
+| `other_child` (chữ ký đúng nhưng của trẻ khác) | Từ chối: sai `child_id` |
+| `older_version` (chữ ký đúng nhưng version cũ hơn bản đang giữ) | Từ chối: version cũ |
+
+  Cùng `version` với bản đang giữ thì bỏ qua, không cần áp lại.
+
+**Quản lý khóa (phía server):**
+- `python -m server.signing init` tạo khóa bí mật ở `server/data/signing_key.pem` (nằm trong `.gitignore`, không commit) và xuất khóa công khai ra `agent/server_pub.pem` (được commit cùng agent).
+- Đổi chỗ để khóa bằng biến môi trường `OGK_SIGNING_KEY_FILE`.
+- Server chưa có khóa thì `GET /api/v1/policy` trả `503 signing_key_missing`.
+- Khóa công khai trong repo là của **máy chạy server demo (laptop Thắng)**. Ai tự chạy server ở máy mình thì lệnh `init` sẽ ghi đè `agent/server_pub.pem`: đừng commit thay đổi đó.
 
 ---
 
@@ -223,6 +239,8 @@ Trả `200`:
 
 Trả `200`: phần "đóng gói" đã ký ở mục 2, của trẻ gắn với thiết bị đang gọi.
 
+Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `404 not_found` (trẻ chưa có policy), `503 signing_key_missing`.
+
 ---
 
 ## 5. Vai trò của mỗi người trong hợp đồng này
@@ -250,3 +268,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 02/12 — bản bộ khung: chỉ có `GET /policy`, `GET /`, `POST /` (Thắng).
 - 05/12 — thêm policy theo trẻ, chữ ký Ed25519, ghép đôi, heartbeat dưới `/api/v1` (Thắng).
 - 06/12 — ghép đôi chạy thật: thêm `DELETE /api/v1/devices/{id}`, hạn refresh 30 ngày, giới hạn tần suất, lỗi `422 invalid_request` (Thắng).
+- 06/12 — chữ ký policy chạy thật: `GET /api/v1/policy`, bộ mẫu `docs/policy_signing_vectors.json`, lệnh `python -m server.signing init` (Thắng).
