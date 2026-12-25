@@ -59,3 +59,20 @@ Làm bằng tài khoản `phuhuynh` (admin):
 4. Xong thì chạy `dns_off.bat` bằng quyền admin để trả DNS về mặc định, rồi mới tắt proxy.
 
 Đặc tả API: [docs/API.md](docs/API.md)
+
+### Chạy service trên Windows 10/11 trong VM
+
+Dùng Python 3.11 cài cho mọi người dùng. Trong CMD quản trị, cài pywin32 và chép mã đã duyệt vào thư mục chỉ quản trị viên được sửa. Không chạy service từ thư mục chia sẻ hoặc thư mục trẻ có quyền ghi.
+
+```bat
+python -m pip install pywin32
+mkdir "%ProgramFiles%\OpenGuardKids"
+copy C:\ogk\agent\*.py "%ProgramFiles%\OpenGuardKids\"
+copy C:\ogk\agent\install-service.cmd "%ProgramFiles%\OpenGuardKids\"
+cd /d "%ProgramFiles%\OpenGuardKids"
+install-service.cmd
+sc.exe query OpenGuardKids
+sc.exe qfailure OpenGuardKids
+```
+
+Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu `service-state.json` riêng trong thư mục cài đặt. Bản service này chỉ ghi nhận quyết định khóa vào Event Viewer. Dùng chế độ script ở trên khi cần khóa trong demo. Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
