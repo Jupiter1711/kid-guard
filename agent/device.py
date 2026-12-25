@@ -121,7 +121,11 @@ class Device:
                     self.cached = checked
                     controller.latest_policy = checked
                 controller.online = True
-                self.store.flush(self.send)
+                for sync in (self.store.flush, self.store.sync_requests):
+                    try:
+                        sync(self.send)
+                    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                        controller.online = False
             except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                 controller.online = False
             controller.stop.wait(10)

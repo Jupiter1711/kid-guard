@@ -26,3 +26,17 @@ def test_status_requires_token_and_loopback_host():
         assert get(Authorization=auth, Host="example.org")[0] == 403
         code, data = get(Authorization=auth)
         assert code == 200 and json.loads(data) == server.status
+
+
+def test_unauthorized_request_cannot_write_to_queue(tmp_path):
+    from agent.cache import Store
+
+    store = Store(tmp_path / "ipc.db")
+    with serve(secrets.token_urlsafe(), 0, store) as server:
+        conn = http.client.HTTPConnection(*server.server_address, timeout=2)
+        try:
+            conn.request("POST", "/requests", body=b"{}")
+            assert conn.getresponse().status == 401
+        finally:
+            conn.close()
+    assert store.requests() == []

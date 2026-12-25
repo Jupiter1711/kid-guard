@@ -164,7 +164,7 @@ class KidsService(win32serviceutil.ServiceFramework):
         self.controller = Controller(saved)
 
     def SvcDoRun(self):
-        with serve(TOKEN_PATH.read_text(encoding="ascii")) as ipc:
+        with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
             run(self.controller, self.store, ipc, self.device)
 
     def SvcStop(self):

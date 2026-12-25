@@ -15,7 +15,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def do_GET(self):
+    def authorized(self):
         if (
             self.headers.get("Origin")
             or self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}"
@@ -25,9 +25,33 @@ class Handler(BaseHTTPRequestHandler):
             self.headers.get("Authorization", "").encode(), self.server.auth
         ):
             return self.send_error(401)
+        return True
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        if self.path != "/requests" or self.server.store is None:
+            return self.send_error(404)
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if not 1 <= size <= 4096:
+                raise ValueError
+            self.server.store.submit(json.loads(self.rfile.read(size)))
+        except ValueError:
+            return self.send_error(400)
+        self.reply({"queued": True})
+
+    def do_GET(self):
+        if not self.authorized():
+            return
+        if self.path == "/requests" and self.server.store:
+            return self.reply(self.server.store.requests())
         if self.path != "/status":
             return self.send_error(404)
-        data = json.dumps(self.server.status, ensure_ascii=False).encode()
+        self.reply(self.server.status)
+
+    def reply(self, value):
+        data = json.dumps(value, ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -37,12 +61,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serve(token, port=PORT):
+def serve(token, port=PORT, store=None):
     if len(token) < 32:
         raise ValueError("Token khay không hợp lệ")
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
         server.auth = ("Bearer " + token).encode()
         server.status = {}
+        server.store = store
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

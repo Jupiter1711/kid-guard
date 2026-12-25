@@ -3,26 +3,69 @@
 import http.client
 import json
 import threading
+import tkinter as tk
+from tkinter import messagebox, simpledialog
+from uuid import uuid4
 
 import pystray
 from ipc import PORT, TOKEN_PATH
 from PIL import Image, ImageDraw
 
 
-def status():
+def status(path="/status", body=None):
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=2)
     try:
         connection.request(
-            "GET",
-            "/status",
+            "GET" if body is None else "POST",
+            path,
+            None if body is None else json.dumps(body).encode(),
             headers={"Authorization": "Bearer " + TOKEN_PATH.read_text(encoding="ascii")},
         )
         response = connection.getresponse()
         if response.status != 200:
             raise OSError(response.status)
-        return json.loads(response.read(65536))
+        return json.loads(response.read(262144))
     finally:
         connection.close()
+
+
+def dialog(kind):
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        if kind == "responses":
+            labels = {"pending": "Đang chờ", "approved": "Đồng ý", "rejected": "Từ chối"}
+            rows = [
+                f"{item['reason']} — {labels[item['state']]} {item['message']}"
+                for item in status("/requests")
+            ]
+            messagebox.showinfo("Phản hồi", "\n".join(rows) or "Chưa có yêu cầu.")
+            return
+        minutes = None
+        if kind == "extra_time":
+            minutes = simpledialog.askinteger(
+                "Xin thêm giờ", "Em cần thêm bao nhiêu phút?", minvalue=1, maxvalue=240
+            )
+            if minutes is None:
+                return
+        prompt = (
+            "Vì sao em cần thêm giờ?"
+            if minutes
+            else "Tên ứng dụng hoặc tên miền bị chặn nhầm và lý do?"
+        )
+        reason = simpledialog.askstring("Gửi phụ huynh", prompt + " (tối đa 300 ký tự)")
+        if not reason:
+            return
+        status(
+            "/requests", {"kind": kind, "id": str(uuid4()), "minutes": minutes, "reason": reason}
+        )
+        messagebox.showinfo("OpenGuard Kids", "Đã lưu yêu cầu để gửi khi kết nối được với máy chủ.")
+    except (OSError, ValueError, http.client.HTTPException):
+        messagebox.showerror(
+            "OpenGuard Kids", "Chưa thực hiện được. Kiểm tra kết nối, độ dài lý do và hàng đợi."
+        )
+    finally:
+        root.destroy()
 
 
 def main():
@@ -31,6 +74,11 @@ def main():
     draw.ellipse((2, 2, 62, 62), fill="#21674e")
     draw.line([(32, 12), (32, 32), (46, 40)], fill="white", width=5)
     icon = pystray.Icon("OpenGuardKids", image, "OpenGuard Kids")
+    icon.menu = pystray.Menu(
+        pystray.MenuItem("Xin thêm giờ", lambda: dialog("extra_time")),
+        pystray.MenuItem("Báo chặn nhầm", lambda: dialog("false_block")),
+        pystray.MenuItem("Phản hồi", lambda: dialog("responses")),
+    )
     stopped = threading.Event()
 
     def update():
