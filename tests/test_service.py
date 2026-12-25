@@ -18,6 +18,7 @@ def test_headless_stop_saves_quota(tmp_path, monkeypatch):
     controller = service.Controller({"used_seconds": 35})
     monkeypatch.setattr(service, "active_child", lambda: None)
     monkeypatch.setattr(controller, "poll_loop", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda _: None)
     monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
     service.run(controller, path, Mock())
     assert service.load_state(path)["used_seconds"] == 35

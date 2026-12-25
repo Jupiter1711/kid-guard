@@ -1,0 +1,68 @@
+"""Match executable names and hashes within the managed Windows session."""
+
+import ctypes
+import hashlib
+import os
+from functools import lru_cache
+from pathlib import Path
+
+import psutil
+
+
+@lru_cache(maxsize=256)
+def digest(path, identity):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def match(path, rules):
+    name = path.name.casefold()
+    fingerprint = None
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("action") != "block":
+            continue
+        matched = str(rule.get("name", "")).casefold() == name
+        expected = rule.get("sha256")
+        if not matched and isinstance(expected, str) and len(expected) == 64:
+            if fingerprint is None:
+                stat = path.stat()
+                fingerprint = digest(path, (stat.st_ino, stat.st_size, stat.st_mtime_ns))
+            matched = expected.lower() == fingerprint
+        if matched:
+            return str(rule.get("label") or name)[:100]
+    return None
+
+
+def session_id(pid):
+    value = ctypes.c_ulong()
+    if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(value)):
+        return value.value
+    return None
+
+
+def enforce(session, rules, still_active):
+    if not isinstance(rules, list) or not rules:
+        return
+    owner = os.environ["COMPUTERNAME"].casefold() + "\\be"
+    windows = Path(os.environ["SystemRoot"])
+    for proc in psutil.process_iter():
+        try:
+            if (
+                proc.pid == os.getpid()
+                or session_id(proc.pid) != session
+                or proc.username().casefold() != owner
+            ):
+                continue
+            path = Path(proc.exe())
+            if not path.is_absolute() or path.drive.startswith("\\\\"):
+                continue
+            if path.is_relative_to(windows) and path.name.casefold() != "notepad.exe":
+                continue
+            if path.name.casefold() in {"python.exe", "pythonw.exe", "explorer.exe"}:
+                continue
+            label = match(path, rules)
+            if label and still_active() and proc.is_running() and proc.exe() == str(path):
+                proc.terminate()
+                yield f"Đã chặn {label} theo quy định của phụ huynh."
+        except (psutil.Error, OSError, ValueError):
+            continue

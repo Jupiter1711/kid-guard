@@ -65,7 +65,7 @@ Làm bằng tài khoản `phuhuynh` (admin):
 Dùng Python 3.11 cài cho mọi người dùng. Trong CMD quản trị, cài pywin32 và chép mã đã duyệt vào thư mục chỉ quản trị viên được sửa. Không chạy service từ thư mục chia sẻ hoặc thư mục trẻ có quyền ghi.
 
 ```bat
-python -m pip install pywin32
+python -m pip install -r C:\ogk\agent\requirements.txt
 mkdir "%ProgramFiles%\OpenGuardKids"
 copy C:\ogk\agent\*.py "%ProgramFiles%\OpenGuardKids\"
 copy C:\ogk\agent\install-service.cmd "%ProgramFiles%\OpenGuardKids\"
@@ -77,4 +77,6 @@ sc.exe qfailure OpenGuardKids
 
 Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu `service-state.json` riêng trong thư mục cài đặt. Bản service này chỉ ghi nhận quyết định khóa vào Event Viewer. Dùng chế độ script ở trên khi cần khóa trong demo. Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
 
-Trước khi cài service, chạy `python -m pip install pystray pillow` cho mọi người dùng. Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Trong phiên `be`, đặt shortcut chạy `pythonw.exe "%ProgramFiles%\OpenGuardKids\tray.py"` trong `shell:startup` và mở shortcut. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
+Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Trong phiên `be`, đặt shortcut chạy `pythonw.exe "%ProgramFiles%\OpenGuardKids\tray.py"` trong `shell:startup` và mở shortcut. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
+
+Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules` và hiện lý do qua khay. Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer và Python được bảo vệ.
