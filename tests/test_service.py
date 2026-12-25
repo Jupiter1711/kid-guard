@@ -43,3 +43,21 @@ def test_relogin_after_service_restart_does_not_repeat_grace():
     )
     assert controller.step(False, 0)
     assert service.Controller(controller.snapshot()).step(False, 0)
+
+
+def test_paused_collection_still_enforces_without_activity_log(tmp_path, monkeypatch):
+    store = service.Store(tmp_path / "agent.db")
+    store.put("paused", True)
+    controller = service.Controller(
+        {"used_seconds": 180, "policy": {"quota_minutes": 3}, "locked_once": True}
+    )
+    disconnect = Mock()
+    monkeypatch.setattr(service, "active_child", lambda: (4, 0))
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    monkeypatch.setattr(controller, "poll_loop", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
+    service.run(controller, store, Mock(pulse=0))
+    disconnect.assert_called_once_with(4)
+    assert store.pending() == []
+    assert store.summary(controller.day) == {}

@@ -1,0 +1,33 @@
+import pytest
+
+from agent.recovery import TrayWatch
+
+
+@pytest.mark.parametrize(("last", "paused"), [(139, True), (140, True), (141, False)])
+def test_three_failures_in_rolling_window(last, paused):
+    watch = TrayWatch()
+    watch.check(0, 1, 0)
+    for tick in (20, 60, last):
+        assert watch.check(tick, 1, 0)
+    assert watch.paused == paused
+
+
+def test_no_restart_while_logged_out():
+    watch = TrayWatch()
+    assert not watch.check(0, None, 0)
+    assert not watch.check(200, None, 0)
+    assert not watch.check(201, 4, 0)
+    assert not watch.paused
+
+
+def test_pause_survives_session_change_until_healthy():
+    watch = TrayWatch()
+    for tick in (0, 20, 40, 60):
+        watch.check(tick, 1, 0)
+    assert watch.paused
+    assert not watch.check(61, None, 0)
+    assert not watch.check(62, 1, 62)
+    assert watch.paused
+    for tick in range(63, 183):
+        watch.check(tick, 1, tick)
+    assert not watch.paused

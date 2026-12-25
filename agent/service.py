@@ -21,12 +21,14 @@ if __package__:
     from .device import DATABASE, Device
     from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
+    from .recovery import TrayWatch
 else:
     from apps import enforce
     from cache import Store
     from device import DATABASE, Device
     from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
+    from recovery import TrayWatch
 
     from agent import Controller, load_state
 
@@ -107,11 +109,31 @@ def monitor_apps(controller, store):
                 )
 
             for message in enforce(child[0], apps.get("rules"), current):
-                store.record_block(controller.day, message)
+                if not controller.paused.is_set():
+                    store.record_block(controller.day, message)
                 controller.app_notice = (time.monotonic() + 6, message)
 
 
+def restart_tray():
+    import pythoncom
+    import win32com.client
+
+    pythoncom.CoInitialize()
+    try:
+        scheduler = win32com.client.Dispatch("Schedule.Service")
+        scheduler.Connect()
+        scheduler.GetFolder("\\").GetTask("OpenGuardKidsTray").Run("")
+    except pywintypes.com_error as exc:
+        servicemanager.LogErrorMsg(f"Tray startup failed: {exc.hresult}")
+    finally:
+        pythoncom.CoUninitialize()
+
+
 def run(controller, store, ipc, device=None):
+    watch = TrayWatch(store.get("paused", False))
+    controller.paused = threading.Event()
+    if watch.paused:
+        controller.paused.set()
     poller = threading.Thread(
         target=device.sync if device else controller.poll_loop,
         args=(controller,) if device else (),
@@ -132,6 +154,17 @@ def run(controller, store, ipc, device=None):
     try:
         while not controller.stop.is_set():
             child = active_child()
+            restart = watch.check(time.monotonic(), child[0] if child else None, ipc.pulse)
+            if watch.paused != controller.paused.is_set():
+                if watch.paused:
+                    controller.paused.set()
+                    store.event("tray_failure", {"collection": "paused"})
+                    servicemanager.LogErrorMsg("OpenGuard Kids: tray failed 3 times in 120 seconds")
+                else:
+                    controller.paused.clear()
+                store.put("paused", watch.paused)
+            if restart:
+                threading.Thread(target=restart_tray, daemon=True).start()
             idle = child[1] if child else 0
             commands, confirmed = (), ()
             local = None
@@ -158,7 +191,7 @@ def run(controller, store, ipc, device=None):
                 if not previously_blocked:
                     store.put("usage", controller.snapshot())
                 disconnect_child(child[0])
-            if blocked and not previously_blocked:
+            if blocked and not previously_blocked and not watch.paused:
                 store.record_block(controller.day, controller.title)
                 store.event("session_blocked", {})
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
@@ -169,7 +202,7 @@ def run(controller, store, ipc, device=None):
                 "day": controller.day,
                 "used_seconds": int(controller.used),
                 "paired": bool(device and not device.tokens.get("revoked")),
-                "collecting": True,
+                "collecting": not watch.paused,
                 "notice": message if time.monotonic() < expires else controller.notice,
                 "online": controller.online,
             }

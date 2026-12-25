@@ -3,6 +3,7 @@
 import json
 import secrets
 import threading
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,7 +14,8 @@ PORT = 18741
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
-        pass
+        # Keep request paths and headers out of the service logs.
+        return
 
     def authorized(self):
         if (
@@ -51,6 +53,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(self.server.store.requests())
         if self.path != "/status":
             return self.send_error(404)
+        self.server.pulse = time.monotonic()
         self.reply(self.server.status)
 
     def reply(self, value):
@@ -69,6 +72,7 @@ def serve(token, port=PORT, store=None):
         raise ValueError("Token khay không hợp lệ")
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
         server.auth = ("Bearer " + token).encode()
+        server.pulse = 0
         server.status = {}
         server.store = store
         thread = threading.Thread(target=server.serve_forever, daemon=True)

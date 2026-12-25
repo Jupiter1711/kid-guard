@@ -114,6 +114,8 @@ def main():
             try:
                 data = status()
                 title = data.get("title", "Đang kết nối")
+                if data.get("collecting") is False:
+                    title += " · Tạm dừng ghi hoạt động"
                 if data.get("online") is False:
                     title += " · Ngoại tuyến"
                 notice = data.get("notice", "")

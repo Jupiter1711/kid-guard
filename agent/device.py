@@ -135,7 +135,7 @@ class Device:
         next_beat = 0
         while not controller.stop.is_set():
             try:
-                if time.monotonic() >= next_beat:
+                if not controller.paused.is_set() and time.monotonic() >= next_beat:
                     next_beat = time.monotonic() + 10
                     self.heartbeat()
                     next_beat = time.monotonic() + 60
@@ -153,7 +153,10 @@ class Device:
                         controller.online = False
             except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                 controller.online = False
-            controller.stop.wait(max(1, min(10, next_beat - time.monotonic())) if next_beat else 10)
+            delay = (
+                10 if controller.paused.is_set() else max(1, min(10, next_beat - time.monotonic()))
+            )
+            controller.stop.wait(delay)
 
 
 def enroll():
