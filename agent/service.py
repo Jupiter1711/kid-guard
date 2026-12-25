@@ -5,6 +5,7 @@ import os
 import threading
 from pathlib import Path
 
+import pywintypes
 import servicemanager
 import win32service
 import win32serviceutil
@@ -68,6 +69,16 @@ def active_child():
         api.WTSFreeMemory(buf)
 
 
+def disconnect_child(session):
+    current = active_child()
+    if current is None or current[0] != session:
+        return
+    try:
+        win32ts.WTSDisconnectSession(win32ts.WTS_CURRENT_SERVER_HANDLE, session, False)
+    except pywintypes.error as exc:
+        servicemanager.LogErrorMsg(f"Không ngắt được phiên {session}: {exc.winerror}")
+
+
 def run(controller, path, ipc):
     poller = threading.Thread(target=controller.poll_loop, daemon=True)
     poller.start()
@@ -76,6 +87,10 @@ def run(controller, path, ipc):
         while not controller.stop.is_set():
             child = active_child()
             blocked = controller.step(child is None, child[1] if child else 0)
+            if blocked and child:
+                if not previously_blocked:
+                    save_state(controller.snapshot(), path)
+                disconnect_child(child[0])
             if blocked and not previously_blocked:
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
             previously_blocked = blocked
