@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from server.crud import save_policy
 from server.models import AuditLog, Command, Device, DeviceStatus
 from server.seed import default_policy
+from tests.conftest import login_as
 
 
 def pair(client, child_id, fingerprint="d" * 64):
@@ -120,11 +121,11 @@ def test_command_validation(client, two_families):
     assert client.post(url, json={"type": "format_disk"}).status_code == 422
 
 
-def test_cannot_command_other_parents_device(client, two_families, monkeypatch):
+def test_cannot_command_other_parents_device(client, two_families):
     _, b = two_families
-    monkeypatch.setenv("OGK_DEV_PARENT_EMAIL", "b@example.test")
+    login_as(client, "b@example.test")
     dev_b = pair(client, b.children[0].id)
-    monkeypatch.setenv("OGK_DEV_PARENT_EMAIL", "a@example.test")
+    login_as(client, "a@example.test")
     r = client.post(f"/api/v1/devices/{dev_b['device_id']}/commands", json={"type": "unlock"})
     assert r.status_code == 404
 

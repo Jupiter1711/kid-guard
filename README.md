@@ -36,24 +36,14 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy
 
-## Thử ghép đôi thiết bị (tạm thời, khi chưa có đăng nhập)
+## Thử đăng nhập và ghép đôi thiết bị
 
-Chạy server với tài khoản demo đóng vai phụ huynh đã đăng nhập:
-
-```
-set OGK_DEV_PARENT_EMAIL=demo@openguard.test
-python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-Mở http://127.0.0.1:8000/docs (Swagger), lần lượt gọi:
-
-1. `POST /api/v1/pairing-codes` với `{"child_id": 1}` → nhận mã 8 ký tự.
-2. `POST /api/v1/enroll` với mã đó, `device_name`, `fingerprint` (chuỗi ≥ 16 ký tự) → nhận `device_id` và cặp token.
-3. `POST /api/v1/token/refresh` → nhận cặp token mới.
-4. `POST /api/v1/devices/{device_id}/commands` với `{"type": "add_minutes", "value": 15}` → xếp lệnh cộng giờ.
-5. Bấm **Authorize**, dán `access_token`, gọi `POST /api/v1/heartbeat` → thấy lệnh `cmd_…` trong `commands` và `policy_version` mới nhất. Gửi lại với `"acked_commands": ["cmd_…"]` thì lệnh biến mất.
-6. Gọi `GET /api/v1/policy` → nhận policy đã ký.
-7. `DELETE /api/v1/devices/{device_id}` → gỡ máy; refresh hoặc heartbeat lại sẽ nhận `401 revoked`.
+1. Mở http://127.0.0.1:8000, đăng nhập `demo@openguard.test` / `demo-phuhuynh-2026` (hoặc tự đăng ký tài khoản mới).
+2. Ở thẻ của một bé, bấm **Tạo mã ghép máy** → nhận mã 8 ký tự, hạn 10 phút.
+3. Mở http://127.0.0.1:8000/docs (Swagger) và gọi `POST /api/v1/enroll` với mã đó, `device_name`, `fingerprint` (chuỗi ≥ 16 ký tự) → nhận `device_id` và cặp token. Quay lại dashboard sẽ thấy máy mới.
+4. Bấm **Authorize**, dán `access_token` vào ô Bearer, gọi `POST /api/v1/heartbeat` và `GET /api/v1/policy`.
+5. Muốn gọi API ghi của phụ huynh trên `/docs` (vd. `POST /api/v1/devices/{device_id}/commands` với `{"type": "add_minutes", "value": 15}`): gọi `GET /api/v1/me`, chép `csrf_token`, bấm **Authorize** và dán vào ô `X-CSRF-Token`.
+6. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
 
 ## Chạy agent trong máy ảo
 

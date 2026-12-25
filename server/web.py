@@ -1,0 +1,257 @@
+"""Trang web cho phụ huynh: đăng nhập, đăng ký, đăng xuất, dashboard (F5).
+
+Mọi form ghi đều kèm csrf_token ẩn; thiếu hoặc sai → 403.
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.orm import Session
+
+from server import auth, devices, legacy
+from server.crud import (
+    get_child_of_parent,
+    get_device_of_parent,
+    latest_policy,
+    list_children,
+    list_devices,
+    save_policy,
+)
+from server.db import get_db
+from server.models import Child, DeviceStatus, Parent, WebSession
+from server.ratelimit import RateLimiter
+from server.seed import default_policy
+
+router = APIRouter()
+templates = Jinja2Templates(directory=str(legacy.ROOT / "dashboard" / "templates"))
+
+login_limiter = RateLimiter(max_hits=20, window_sec=900)  # 20 lần / 15 phút / IP
+register_limiter = RateLimiter(max_hits=5, window_sec=3600)  # 5 tài khoản / giờ / IP
+
+DB = Annotated[Session, Depends(get_db)]
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def current_session(request: Request, db: DB) -> WebSession | None:
+    return auth.get_session(db, request.cookies.get(auth.SESSION_COOKIE))
+
+
+Sess = Annotated[WebSession | None, Depends(current_session)]
+
+
+def to_login() -> RedirectResponse:
+    return RedirectResponse("/login", status_code=303)
+
+
+def csrf_failed() -> HTMLResponse:
+    return HTMLResponse("Phiên không hợp lệ (CSRF). Tải lại trang rồi thử lại.", status_code=403)
+
+
+def set_session_cookie(request: Request, response: Response, token: str) -> None:
+    response.set_cookie(
+        auth.SESSION_COOKIE,
+        token,
+        max_age=int(auth.SESSION_TTL.total_seconds()),
+        httponly=True,  # JavaScript không đọc được cookie
+        secure=request.url.scheme == "https",  # luôn bật khi có TLS (Sprint 2)
+        samesite="lax",
+        path="/",
+    )
+
+
+# ---------- Đăng nhập / đăng ký / đăng xuất ----------
+
+
+@router.get("/login")
+def login_page(request: Request, session: Sess):
+    if session:
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request, "login.html", {"error": None, "email": ""})
+
+
+@router.post("/login")
+def login(
+    request: Request,
+    db: DB,
+    email: Annotated[str, Form(max_length=254)],
+    password: Annotated[str, Form(max_length=auth.PASSWORD_MAX_LEN)],
+):
+    ip = client_ip(request)
+    ctx = {"email": email}
+    if not login_limiter.hit(ip):
+        ctx["error"] = "Thử đăng nhập quá nhiều lần từ máy này, đợi 15 phút."
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=429)
+    try:
+        parent = auth.authenticate(db, email, password, ip)
+    except auth.AuthError as e:
+        ctx["error"] = e.message
+        status = 423 if e.code == "locked" else 401
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=status)
+    token, _ = auth.create_session(db, parent, ip)
+    response = RedirectResponse("/", status_code=303)
+    set_session_cookie(request, response, token)
+    return response
+
+
+@router.get("/register")
+def register_page(request: Request):
+    return templates.TemplateResponse(request, "register.html", {"error": None, "email": ""})
+
+
+@router.post("/register")
+def register(
+    request: Request,
+    db: DB,
+    email: Annotated[str, Form(max_length=254)],
+    password: Annotated[str, Form(max_length=auth.PASSWORD_MAX_LEN)],
+    password2: Annotated[str, Form(max_length=auth.PASSWORD_MAX_LEN)],
+):
+    ip = client_ip(request)
+    ctx = {"email": email}
+    if not register_limiter.hit(ip):
+        ctx["error"] = "Tạo quá nhiều tài khoản từ máy này, đợi 1 giờ."
+        return templates.TemplateResponse(request, "register.html", ctx, status_code=429)
+    if password != password2:
+        ctx["error"] = "Hai lần nhập mật khẩu không khớp"
+        return templates.TemplateResponse(request, "register.html", ctx, status_code=400)
+    try:
+        parent = auth.register_parent(db, email, password, ip)
+    except auth.AuthError as e:
+        ctx["error"] = e.message
+        return templates.TemplateResponse(request, "register.html", ctx, status_code=400)
+    token, _ = auth.create_session(db, parent, ip)
+    response = RedirectResponse("/", status_code=303)
+    set_session_cookie(request, response, token)
+    return response
+
+
+@router.post("/logout")
+def logout(request: Request, db: DB, session: Sess, csrf_token: Annotated[str, Form()] = ""):
+    if session is None:
+        return to_login()
+    if not auth.csrf_ok(session, csrf_token):
+        return csrf_failed()
+    auth.destroy_session(db, session, client_ip(request))  # hủy phiên phía server
+    response = to_login()
+    response.delete_cookie(auth.SESSION_COOKIE, path="/")
+    return response
+
+
+# ---------- Dashboard ----------
+
+
+def render_dashboard(request: Request, db: Session, session: WebSession, **extra):
+    parent = db.get(Parent, session.parent_id)
+    children = []
+    for child in list_children(db, parent.id):
+        policy = latest_policy(db, child.id)
+        devs = []
+        for d in list_devices(db, parent.id, child_id=child.id):
+            devs.append({"device": d, "status": db.get(DeviceStatus, d.id)})
+        children.append({"child": child, "policy": policy, "devices": devs})
+    ctx = {
+        "parent": parent,
+        "csrf_token": session.csrf_token,
+        "children": children,
+        "policy": legacy.load_policy(),
+        "pairing": None,
+        "error": None,
+        **extra,
+    }
+    return templates.TemplateResponse(request, "index.html", ctx)
+
+
+@router.get("/")
+def dashboard(request: Request, db: DB, session: Sess):
+    if session is None:
+        return to_login()
+    return render_dashboard(request, db, session)
+
+
+@router.post("/children")
+def add_child(
+    request: Request,
+    db: DB,
+    session: Sess,
+    name: Annotated[str, Form(min_length=1, max_length=50)],
+    birth_year: Annotated[str, Form(max_length=4)] = "",
+    csrf_token: Annotated[str, Form()] = "",
+):
+    if session is None:
+        return to_login()
+    if not auth.csrf_ok(session, csrf_token):
+        return csrf_failed()
+    year = int(birth_year) if birth_year.isdigit() else None
+    if year is not None and not 2005 <= year <= 2030:
+        return render_dashboard(request, db, session, error="Năm sinh không hợp lệ")
+    child = Child(parent_id=session.parent_id, name=name.strip(), birth_year=year)
+    db.add(child)
+    db.commit()
+    save_policy(db, child, default_policy(), session.parent_id, client_ip(request))
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/children/{child_id}/pairing-code")
+def web_pairing_code(
+    child_id: int,
+    request: Request,
+    db: DB,
+    session: Sess,
+    csrf_token: Annotated[str, Form()] = "",
+):
+    if session is None:
+        return to_login()
+    if not auth.csrf_ok(session, csrf_token):
+        return csrf_failed()
+    child = get_child_of_parent(db, session.parent_id, child_id)  # chống IDOR
+    if child is None:
+        return HTMLResponse("Không tìm thấy trẻ", status_code=404)
+    code, expires_at = devices.create_pairing_code(db, child, session.parent_id, client_ip(request))
+    until = expires_at.replace(tzinfo=auth.UTC).astimezone(auth.VN_TZ)
+    pairing = {"child": child, "code": code, "until": f"{until:%H:%M}"}
+    # Hiện mã ngay trong trang (không redirect) để mã không nằm trong URL hay lịch sử
+    return render_dashboard(request, db, session, pairing=pairing)
+
+
+@router.post("/devices/{device_id}/revoke")
+def web_revoke_device(
+    device_id: str,
+    request: Request,
+    db: DB,
+    session: Sess,
+    csrf_token: Annotated[str, Form()] = "",
+):
+    if session is None:
+        return to_login()
+    if not auth.csrf_ok(session, csrf_token):
+        return csrf_failed()
+    device = get_device_of_parent(db, session.parent_id, device_id)  # chống IDOR
+    if device is not None and device.revoked_at is None:
+        devices.revoke_device(db, device, session.parent_id, client_ip(request))
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/")
+def update_legacy_policy(
+    db: DB,
+    session: Sess,
+    quota_minutes: Annotated[int, Form(ge=1, le=1440)],
+    blocked_domains: Annotated[str, Form()] = "",
+    csrf_token: Annotated[str, Form()] = "",
+):
+    """Form luật cũ (policy.json) cho agent bộ khung. Bỏ ở Sprint 2."""
+    if session is None:
+        return to_login()
+    if not auth.csrf_ok(session, csrf_token):
+        return csrf_failed()
+    policy = legacy.load_policy()
+    policy["version"] += 1
+    policy["quota_minutes"] = quota_minutes
+    policy["blocked_domains"] = legacy.parse_domains(blocked_domains)
+    legacy.save_policy(policy)
+    return RedirectResponse("/", status_code=303)
