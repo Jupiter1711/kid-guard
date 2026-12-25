@@ -1,15 +1,25 @@
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from server.db import init_db
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "server" / "data" / "policy.json"
 DEFAULT_POLICY = {"version": 1, "quota_minutes": 90, "blocked_domains": []}
 
-app = FastAPI(title="OpenGuard Kids Server")
+
+@asynccontextmanager
+async def lifespan(_app):
+    init_db()  # tạo bảng nếu chưa có; tài khoản demo thì chạy: python -m server.seed
+    yield
+
+
+app = FastAPI(title="OpenGuard Kids Server", lifespan=lifespan)
 templates = Jinja2Templates(directory=str(ROOT / "dashboard" / "templates"))
 
 
