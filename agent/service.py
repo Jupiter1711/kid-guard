@@ -13,14 +13,18 @@ import win32serviceutil
 import win32ts
 
 if __package__:
-    from .agent import Controller, load_state, save_state
+    from .agent import Controller, load_state
     from .apps import enforce
+    from .cache import Store
+    from .device import DATABASE, Device
     from .ipc import TOKEN_PATH, serve
 else:
     from apps import enforce
+    from cache import Store
+    from device import DATABASE, Device
     from ipc import TOKEN_PATH, serve
 
-    from agent import Controller, load_state, save_state
+    from agent import Controller, load_state
 
 
 # WTSINFOEXW level 1, through CurrentTime. Windows 10/11.
@@ -102,8 +106,12 @@ def monitor_apps(controller):
                 controller.app_notice = (time.monotonic() + 6, message)
 
 
-def run(controller, path, ipc):
-    poller = threading.Thread(target=controller.poll_loop, daemon=True)
+def run(controller, store, ipc, device=None):
+    poller = threading.Thread(
+        target=device.sync if device else controller.poll_loop,
+        args=(controller,) if device else (),
+        daemon=True,
+    )
     controller.app_notice = (0, "")
     monitor = threading.Thread(target=monitor_apps, args=(controller,), daemon=True)
     monitor.start()
@@ -115,9 +123,10 @@ def run(controller, path, ipc):
             blocked = controller.step(child is None, child[1] if child else 0)
             if blocked and child:
                 if not previously_blocked:
-                    save_state(controller.snapshot(), path)
+                    store.put("usage", controller.snapshot())
                 disconnect_child(child[0])
             if blocked and not previously_blocked:
+                store.event("session_blocked", {})
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
             previously_blocked = blocked
             expires, message = controller.app_notice
@@ -127,12 +136,12 @@ def run(controller, path, ipc):
                 "online": controller.online,
             }
             if controller.last_tick - controller.last_save >= 5:
-                save_state(controller.snapshot(), path)
+                store.put("usage", controller.snapshot())
                 controller.last_save = controller.last_tick
             controller.stop.wait(1)
     finally:
         controller.stop.set()
-        save_state(controller.snapshot(), path)
+        store.put("usage", controller.snapshot())
         monitor.join(timeout=1)
         poller.join(timeout=6)
 
@@ -143,12 +152,20 @@ class KidsService(win32serviceutil.ServiceFramework):
 
     def __init__(self, args):
         super().__init__(args)
-        self.state_path = Path(__file__).with_name("service-state.json")
-        self.controller = Controller(load_state(self.state_path))
+        self.store = Store(DATABASE)
+        previous = Path(__file__).with_name("service-state.json")
+        self.store.migrate(
+            load_state(previous if previous.exists() else previous.with_name("state.json"))
+        )
+        saved = self.store.get("usage")
+        self.device = Device(self.store) if self.store.get("device") else None
+        if self.device:
+            saved["policy"] = self.device.cached[0] if self.device.cached else None
+        self.controller = Controller(saved)
 
     def SvcDoRun(self):
         with serve(TOKEN_PATH.read_text(encoding="ascii")) as ipc:
-            run(self.controller, self.state_path, ipc)
+            run(self.controller, self.store, ipc, self.device)
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)

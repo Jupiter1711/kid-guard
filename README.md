@@ -75,8 +75,16 @@ sc.exe query OpenGuardKids
 sc.exe qfailure OpenGuardKids
 ```
 
-Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu `service-state.json` riêng trong thư mục cài đặt. Khi ngoài lịch hoặc hết ân hạn, service ngắt phiên bằng WTSDisconnectSession. Nếu đăng nhập lại khi đã hết giờ, service ngắt lại ở lần kiểm tra tiếp theo (mỗi giây). Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
+Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu trạng thái trong SQLite. Khi ngoài lịch hoặc hết ân hạn, service ngắt phiên bằng WTSDisconnectSession. Nếu đăng nhập lại khi đã hết giờ, service ngắt lại ở lần kiểm tra tiếp theo (mỗi giây). Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
 
 Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Trong phiên `be`, đặt shortcut chạy `pythonw.exe "%ProgramFiles%\OpenGuardKids\tray.py"` trong `shell:startup` và mở shortcut. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
 
 Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules` và hiện lý do qua khay. Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer và Python được bảo vệ.
+
+### Ghép đôi service với API v1
+
+Service lưu SQLite ở `%ProgramData%\OpenGuardKids\agent.db`. Trước lần chạy đầu, nếu cần chuyển quota cũ, quản trị viên kiểm tra và chép `service-state.json` hoặc `state.json` vào thư mục cài. Giữ bản gốc để có thể khôi phục.
+
+Khi server có API v1, dừng service, chép khóa công khai `server_pub.pem` đã xác minh vào thư mục cài rồi chạy `python device.py` tại đó bằng CMD quản trị. Nhập địa chỉ server và mã ghép, sau đó khởi động lại service. HTTP chỉ dành cho demo local hoặc NAT của VM. Máy đã ghép chỉ nhận policy ký đúng cho trẻ. Khi bị thu hồi, giữ luật đã lưu. Nếu đổi trẻ, quản trị viên cần lưu trữ riêng DB cũ trước khi ghép mới.
+
+Đường dẫn dự kiến `POST /api/v1/events/batch` nhận `events` và trả `accepted_ids`. Server cần chống trùng theo thiết bị và `event_id`. Khi thiếu xác nhận, Agent giữ sự kiện để thử lại.
