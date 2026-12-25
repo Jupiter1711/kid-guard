@@ -12,7 +12,10 @@ import win32ts
 
 if __package__:
     from .agent import Controller, load_state, save_state
+    from .ipc import TOKEN_PATH, serve
 else:
+    from ipc import TOKEN_PATH, serve
+
     from agent import Controller, load_state, save_state
 
 
@@ -65,7 +68,7 @@ def active_child():
         api.WTSFreeMemory(buf)
 
 
-def run(controller, path):
+def run(controller, path, ipc):
     poller = threading.Thread(target=controller.poll_loop, daemon=True)
     poller.start()
     previously_blocked = False
@@ -76,6 +79,11 @@ def run(controller, path):
             if blocked and not previously_blocked:
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
             previously_blocked = blocked
+            ipc.status = {
+                "title": controller.title,
+                "notice": controller.notice,
+                "online": controller.online,
+            }
             if controller.last_tick - controller.last_save >= 5:
                 save_state(controller.snapshot(), path)
                 controller.last_save = controller.last_tick
@@ -96,7 +104,8 @@ class KidsService(win32serviceutil.ServiceFramework):
         self.controller = Controller(load_state(self.state_path))
 
     def SvcDoRun(self):
-        run(self.controller, self.state_path)
+        with serve(TOKEN_PATH.read_text(encoding="ascii")) as ipc:
+            run(self.controller, self.state_path, ipc)
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
