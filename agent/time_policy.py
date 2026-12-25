@@ -65,13 +65,14 @@ class TimePolicy:
             tuple(sorted(set(warn_before), reverse=True)),
         )
 
-    def evaluate(self, when: datetime, used_seconds: float):
+    def evaluate(self, when: datetime, used_seconds: float, bonus_minutes: int = 0):
         if when.utcoffset() is None:
             raise ValueError("Thời điểm phải có múi giờ")
         local = when.astimezone(VIETNAM)
         day = local.weekday()  # Monday = 0, Sunday = 6.
         slot = local.hour * 2 + local.minute // 30
         minutes = self.weekday_minutes if day < 5 else self.weekend_minutes
+        minutes += bonus_minutes
         remaining = max(0, minutes * 60 - used_seconds)
         if self.schedule[day][slot] == "0":
             return minutes, remaining, "outside_schedule"

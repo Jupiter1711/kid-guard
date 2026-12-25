@@ -4,7 +4,9 @@ import ctypes
 import os
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
+from queue import Empty
 
 import pywintypes
 import servicemanager
@@ -17,11 +19,13 @@ if __package__:
     from .apps import enforce
     from .cache import Store
     from .device import DATABASE, Device
+    from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
 else:
     from apps import enforce
     from cache import Store
     from device import DATABASE, Device
+    from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
 
     from agent import Controller, load_state
@@ -116,11 +120,39 @@ def run(controller, store, ipc, device=None):
     monitor = threading.Thread(target=monitor_apps, args=(controller,), daemon=True)
     monitor.start()
     poller.start()
+    saved_time = store.get("trusted_time")
+    start = datetime.fromisoformat(saved_time) if saved_time else datetime.now(VIETNAM)
+    if not saved_time and start.date().isoformat() > controller.day:
+        start = datetime.fromisoformat(controller.day).replace(
+            tzinfo=VIETNAM, hour=23, minute=59, second=59
+        )
+    clock = Clock(start, time.monotonic())
     previously_blocked = False
     try:
         while not controller.stop.is_set():
             child = active_child()
-            blocked = controller.step(child is None, child[1] if child else 0)
+            idle = child[1] if child else 0
+            commands, confirmed = (), ()
+            local = None
+            if device:
+                try:
+                    when, tick, commands, confirmed = device.inbox.get_nowait()
+                except Empty:
+                    commands, confirmed = (), ()
+                else:
+                    clock.sync(when, tick)
+                    store.put("trusted_time", clock.anchor.isoformat())
+                now = time.monotonic()
+                local = clock.now(now)
+                if clock.detect_change(datetime.now(VIETNAM), now):
+                    store.event("clock_changed", {"expected": local.isoformat()})
+                limit = controller.time_policy.idle_limit_seconds
+                device.state = (
+                    "locked" if not child else "idle" if limit and idle >= limit else "active"
+                )
+            blocked = controller.step(child is None, idle, local, commands, confirmed)
+            if commands or confirmed:
+                store.put("usage", controller.snapshot())
             if blocked and child:
                 if not previously_blocked:
                     store.put("usage", controller.snapshot())
@@ -138,6 +170,8 @@ def run(controller, store, ipc, device=None):
             if controller.last_tick - controller.last_save >= 5:
                 store.put("usage", controller.snapshot())
                 controller.last_save = controller.last_tick
+                if local:
+                    store.put("trusted_time", local.isoformat())
             controller.stop.wait(1)
     finally:
         controller.stop.set()

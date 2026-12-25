@@ -5,7 +5,10 @@ import hashlib
 import http.client
 import json
 import os
+import time
+from datetime import UTC, datetime
 from pathlib import Path
+from queue import SimpleQueue
 from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidSignature
@@ -14,9 +17,11 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 if __package__:
     from .cache import Store
+    from .heartbeat import parse_response
     from .time_policy import TimePolicy
 else:
     from cache import Store
+    from heartbeat import parse_response
     from time_policy import TimePolicy
 
 DATABASE = Path(os.environ.get("ProgramData", ".")) / "OpenGuardKids" / "agent.db"
@@ -73,6 +78,8 @@ def request(server, path, body=None, token=None):
 
 class Device:
     def __init__(self, store):
+        self.inbox = SimpleQueue()
+        self.state = "locked"
         self.store = store
         self.tokens = store.get("device")
         self.server = store.get("server")
@@ -111,9 +118,27 @@ class Device:
         self.tokens = {"child_id": self.tokens["child_id"], "revoked": True}
         self.store.put("device", self.tokens)
 
+    def heartbeat(self):
+        saved = self.store.get("usage", {})
+        confirmed = saved.get("commands", {}).get("acks", [])[:100]
+        body = {
+            "state": self.state,
+            "policy_version": self.version,
+            "used_sec_today": min(86400, int(saved.get("used_seconds", 0))),
+            "agent_time": datetime.now(UTC).isoformat(),
+            "acked_commands": confirmed,
+        }
+        when, commands = parse_response(self.send("/heartbeat", body))
+        self.inbox.put((when, time.monotonic(), commands, confirmed))
+
     def sync(self, controller):
+        next_beat = 0
         while not controller.stop.is_set():
             try:
+                if time.monotonic() >= next_beat:
+                    next_beat = time.monotonic() + 10
+                    self.heartbeat()
+                    next_beat = time.monotonic() + 60
                 envelope = self.send("/policy")
                 checked = self.checked(envelope)
                 if checked != self.cached:
@@ -124,7 +149,7 @@ class Device:
                 self.store.flush(self.send)
             except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                 controller.online = False
-            controller.stop.wait(10)
+            controller.stop.wait(max(1, min(10, next_beat - time.monotonic())) if next_beat else 10)
 
 
 def enroll():

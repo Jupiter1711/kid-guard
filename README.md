@@ -88,3 +88,5 @@ Service lưu SQLite ở `%ProgramData%\OpenGuardKids\agent.db`. Trước lần c
 Khi server có API v1, dừng service, chép khóa công khai `server_pub.pem` đã xác minh vào thư mục cài rồi chạy `python device.py` tại đó bằng CMD quản trị. Nhập địa chỉ server và mã ghép, sau đó khởi động lại service. HTTP chỉ dành cho demo local hoặc NAT của VM. Máy đã ghép chỉ nhận policy ký đúng cho trẻ. Khi bị thu hồi, giữ luật đã lưu. Nếu đổi trẻ, quản trị viên cần lưu trữ riêng DB cũ trước khi ghép mới.
 
 Đường dẫn dự kiến `POST /api/v1/events/batch` nhận `events` và trả `accepted_ids`. Server cần chống trùng theo thiết bị và `event_id`. Khi thiếu xác nhận, Agent giữ sự kiện để thử lại.
+
+Sau khi ghép, service gửi heartbeat mỗi 60 giây, lấy giờ server cộng thời gian monotonic và ghi sự kiện khi lệch quá 120 giây. Nếu khởi động lại khi offline, Agent dùng mốc đã lưu và đợi server xác nhận trước khi sang ngày mới. Lệnh mở khóa từ phụ huynh chỉ bỏ khóa từ xa, lịch và quota vẫn áp dụng.
