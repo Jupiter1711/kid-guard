@@ -3,9 +3,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Form, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from server.api_v1 import ApiError, api_error_handler, router, validation_error_handler
 from server.db import init_db
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +22,9 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="OpenGuard Kids Server", lifespan=lifespan)
+app.include_router(router)
+app.add_exception_handler(ApiError, api_error_handler)
+app.add_exception_handler(RequestValidationError, validation_error_handler)
 templates = Jinja2Templates(directory=str(ROOT / "dashboard" / "templates"))
 
 
