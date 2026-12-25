@@ -50,7 +50,10 @@ Mở http://127.0.0.1:8000/docs (Swagger), lần lượt gọi:
 1. `POST /api/v1/pairing-codes` với `{"child_id": 1}` → nhận mã 8 ký tự.
 2. `POST /api/v1/enroll` với mã đó, `device_name`, `fingerprint` (chuỗi ≥ 16 ký tự) → nhận `device_id` và cặp token.
 3. `POST /api/v1/token/refresh` → nhận cặp token mới.
-4. `DELETE /api/v1/devices/{device_id}` → gỡ máy; refresh lại sẽ nhận `401 revoked`.
+4. `POST /api/v1/devices/{device_id}/commands` với `{"type": "add_minutes", "value": 15}` → xếp lệnh cộng giờ.
+5. Bấm **Authorize**, dán `access_token`, gọi `POST /api/v1/heartbeat` → thấy lệnh `cmd_…` trong `commands` và `policy_version` mới nhất. Gửi lại với `"acked_commands": ["cmd_…"]` thì lệnh biến mất.
+6. Gọi `GET /api/v1/policy` → nhận policy đã ký.
+7. `DELETE /api/v1/devices/{device_id}` → gỡ máy; refresh hoặc heartbeat lại sẽ nhận `401 revoked`.
 
 ## Chạy agent trong máy ảo
 
