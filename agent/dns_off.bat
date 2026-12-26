@@ -1,4 +1,4 @@
 @echo off
-powershell -NoProfile -Command "Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { Enable-NetAdapterBinding -Name $_.Name -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue; Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses }; Clear-DnsClientCache; Get-DnsClientServerAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, ServerAddresses -AutoSize"
-echo May ao da khoi phuc IPv6 va tra DNS ve mac dinh.
+python "%~dp0dns_guard.py" disable
+echo May ao da go bao ve Firewall/DoH va tra DNS ve mac dinh.
 pause

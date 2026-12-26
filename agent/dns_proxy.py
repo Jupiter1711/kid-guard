@@ -1,4 +1,5 @@
 import csv
+import hmac
 import html
 import json
 import os
@@ -7,13 +8,17 @@ import struct
 import threading
 import time
 import urllib.request
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 UPSTREAM = (os.environ.get("OGK_UPSTREAM", "10.0.2.3"), 53)
-LISTEN = ("127.0.0.1", int(os.environ.get("OGK_DNS_PORT", "53")))
+DNS_PORT = int(os.environ.get("OGK_DNS_PORT", "53"))
+LISTEN = ("127.0.0.1", DNS_PORT)
+LISTEN_V6 = ("::1", DNS_PORT)
 SINKHOLE = os.environ.get("OGK_SINKHOLE", "127.0.0.2")
 BLOCK_PAGE_PORT = int(os.environ.get("OGK_BLOCK_PAGE_PORT", "80"))
 POLL_SECONDS = 10
@@ -21,6 +26,7 @@ TTL = 60
 TYPE_A = 1
 TYPE_CNAME = 5
 TYPE_AAAA = 28
+RCODE_NXDOMAIN = 3
 
 PAGE = """<!DOCTYPE html>
 <html lang="vi"><head><meta charset="utf-8"><title>Trang bị chặn</title></head>
@@ -50,6 +56,34 @@ SAFETY_WHITELIST = frozenset(
         "edu.vn",
         "moet.gov.vn",
         "igiaoduc.vn",
+    }
+)
+
+# D11 / F2: Chống vượt rào qua DoH (Canary domain trả NXDOMAIN + chặn điểm cuối DoH công cộng)
+DOH_CANARY_DOMAINS = frozenset(
+    {
+        "use-application-dns.net",  # Mozilla Firefox DoH canary
+        "_dns.resolver.arpa",  # RFC 9462 DDR auto-upgrade discovery
+    }
+)
+
+DOH_ENDPOINTS = frozenset(
+    {
+        "dns.google",
+        "dns.google.com",
+        "dns64.dns.google",
+        "cloudflare-dns.com",
+        "mozilla.cloudflare-dns.com",
+        "one.one.one.one",
+        "1dot1dot1dot1.cloudflare-dns.com",
+        "dns.quad9.net",
+        "dns9.quad9.net",
+        "doh.opendns.com",
+        "doh.familyshield.opendns.com",
+        "dns.adguard-dns.com",
+        "unfiltered.adguard-dns.com",
+        "dns.nextdns.io",
+        "doh.cleanbrowsing.org",
     }
 )
 
@@ -89,16 +123,175 @@ SAFESEARCH_TARGETS: dict[str, tuple[str, str, str | None]] = {
     "strict.bing.com": BING_SAFESEARCH,
 }
 
+# D2 / NT2 / NT4: Trích xuất tên miền cấp 2 & thông báo khay hệ thống khi chặn tên miền
+NOTIFY_COOLDOWN_SECONDS = float(os.environ.get("OGK_NOTIFY_COOLDOWN", "60"))
+MAX_BLOCK_EVENTS = 100
+LOCAL_EVENTS_PATH = "/__ogk__/blocked-events"
+
+MULTI_PART_TLDS = frozenset(
+    {
+        "com.vn",
+        "net.vn",
+        "org.vn",
+        "edu.vn",
+        "gov.vn",
+        "int.vn",
+        "ac.vn",
+        "pro.vn",
+        "info.vn",
+        "health.vn",
+        "name.vn",
+        "biz.vn",
+        "co.uk",
+        "org.uk",
+        "ac.uk",
+        "gov.uk",
+        "co.jp",
+        "ne.jp",
+        "or.jp",
+        "ac.jp",
+        "com.sg",
+        "edu.sg",
+        "gov.sg",
+        "com.au",
+        "edu.au",
+        "gov.au",
+        "org.au",
+    }
+)
+
+REASON_LABELS_VI: dict[str, str] = {
+    "blocked_domains": "Bố mẹ đã thêm trang này vào danh sách chặn",
+    "category:social": "Thuộc nhóm Mạng xã hội bố mẹ đang tạm chặn",
+    "category:game": "Thuộc nhóm Trò chơi trực tuyến bố mẹ đang tạm chặn",
+    "category:adult": "Thuộc nhóm nội dung chưa phù hợp với lứa tuổi của em",
+    "category:entertainment": "Thuộc nhóm Giải trí bố mẹ đang tạm chặn",
+    "category:unknown": "Trang web chưa được phân loại theo luật của bố mẹ",
+}
+
+BlockEventListener = Callable[[dict[str, object]], None]
+_notify_lock = threading.Lock()
+_last_notified_at: dict[str, float] = {}
+_block_events: list[dict[str, object]] = []
+_next_event_seq: int = 1
+_block_listeners: list[BlockEventListener] = []
+
+
+def extract_registrable_domain(name: str) -> str:
+    """Trích xuất tên miền cấp hai (registrable domain) tuân thủ nguyên tắc NT2."""
+    normalized = normalize_domain(name)
+    if not normalized:
+        return ""
+    labels = normalized.split(".")
+    if len(labels) <= 2:
+        return normalized
+    if ".".join(labels[-2:]) in MULTI_PART_TLDS:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def format_block_reason_vi(reason: str) -> str:
+    return REASON_LABELS_VI.get(reason, "Bố mẹ đã đặt luật tạm chặn trang web này")
+
+
+def register_block_listener(listener: BlockEventListener) -> None:
+    with _notify_lock:
+        if listener not in _block_listeners:
+            _block_listeners.append(listener)
+
+
+def unregister_block_listener(listener: BlockEventListener) -> None:
+    with _notify_lock:
+        if listener in _block_listeners:
+            _block_listeners.remove(listener)
+
+
+def clear_block_notifications() -> None:
+    global _next_event_seq
+    with _notify_lock:
+        _last_notified_at.clear()
+        _block_events.clear()
+        _next_event_seq = 1
+
+
+def record_block_notification(
+    name: str,
+    reason: str,
+    *,
+    now_monotonic: float | None = None,
+) -> dict[str, object] | None:
+    """Ghi nhận sự kiện chặn tên miền cấp 2 (có cooldown chống bão popup) và báo cho Tray UI."""
+    if reason == "doh_endpoint":
+        # Truy vấn kỹ thuật nền của trình duyệt tới máy chủ DoH không bật popup làm rối trẻ
+        return None
+    subject = extract_registrable_domain(name)
+    if not subject:
+        return None
+    now = time.monotonic() if now_monotonic is None else now_monotonic
+    reason_vi = format_block_reason_vi(reason)
+
+    global _next_event_seq
+    with _notify_lock:
+        last_seen = _last_notified_at.get(subject)
+        if last_seen is not None and (now - last_seen) < NOTIFY_COOLDOWN_SECONDS:
+            return None
+        _last_notified_at[subject] = now
+        event: dict[str, object] = {
+            "seq": _next_event_seq,
+            "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "domain": subject,
+            "reason": reason,
+            "reason_vi": reason_vi,
+            "message_vi": (
+                f"Trang {subject} đang tạm chặn ({reason_vi}). "
+                "Nếu em nghĩ bị chặn nhầm, hãy nói với bố mẹ nhé."
+            ),
+            "policy_version": policy_version,
+        }
+        _next_event_seq += 1
+        _block_events.append(event)
+        if len(_block_events) > MAX_BLOCK_EVENTS:
+            del _block_events[: len(_block_events) - MAX_BLOCK_EVENTS]
+        listeners = list(_block_listeners)
+
+    for listener in listeners:
+        try:
+            listener(event)
+        except Exception as error:
+            log(f"tray listener error ({error})")
+    return event
+
+
+def get_blocked_events_since(after_seq: int = 0) -> tuple[list[dict[str, object]], int]:
+    with _notify_lock:
+        latest = _next_event_seq - 1
+        events = [dict(ev) for ev in _block_events if int(ev["seq"]) > after_seq]  # type: ignore[arg-type]
+    return events, latest
+
+
 # F2: Phân loại tên miền 6 nhóm & chính sách mặc định cho trẻ 6–11 tuổi (docs/API.md mục 1.3)
 CATEGORIES_FILE = Path(__file__).resolve().with_name("categories.csv")
 VALID_CATEGORIES = frozenset({"education", "entertainment", "social", "game", "adult", "unknown"})
 DEFAULT_BLOCKED_CATEGORIES = frozenset({"social", "game", "adult"})
 
+
+def default_policy_cache_path() -> Path:
+    override = os.environ.get("OGK_POLICY_CACHE")
+    if override:
+        return Path(override)
+    program_data = os.environ.get("ProgramData")
+    if program_data:
+        return Path(program_data) / "OpenGuardKids" / "dns_policy_cache.json"
+    return Path(__file__).resolve().with_name("dns_policy_cache.json")
+
+
+POLICY_CACHE_FILE = default_policy_cache_path()
+
 allowed: set[str] = set()
 blocked: set[str] = set()
 blocked_categories: set[str] = set(DEFAULT_BLOCKED_CATEGORIES)
 safesearch_enabled: bool = True
-policy_version = None
+policy_version: int | None = None
 log_lock = threading.Lock()
 
 
@@ -162,38 +355,92 @@ def is_safe_whitelisted(name: str) -> bool:
     return matches_domain(name, SAFETY_WHITELIST)
 
 
+def is_canary_domain(name: str) -> bool:
+    return matches_domain(name, DOH_CANARY_DOMAINS)
+
+
 def get_safesearch_target(name: str) -> tuple[str, str, str | None] | None:
     if not safesearch_enabled:
         return None
     return SAFESEARCH_TARGETS.get(normalize_domain(name))
 
 
-def apply_policy(policy: dict) -> bool:
-    global allowed, blocked, blocked_categories, policy_version, safesearch_enabled
-    if policy.get("version") == policy_version:
+def save_policy_cache(policy: dict, path: Path | None = None) -> bool:
+    target = POLICY_CACHE_FILE if path is None else path
+    tmp_path = target.with_suffix(target.suffix + ".tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(policy, ensure_ascii=False, indent=2)
+        with tmp_path.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, target)
+        return True
+    except OSError as error:
+        log(f"cannot save policy cache to {target} ({error})")
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
         return False
-    web = policy.get("web") or {}
+
+
+def _is_str_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def apply_policy(
+    policy: dict,
+    *,
+    persist: bool = False,
+    cache_path: Path | None = None,
+) -> bool:
+    global allowed, blocked, blocked_categories, policy_version, safesearch_enabled
+    if not isinstance(policy, dict):
+        return False
+    version = policy.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+        return False
+    if policy_version is not None and version <= policy_version:
+        if version < policy_version:
+            log(f"ignoring older policy v{version} (current v{policy_version})")
+        return False
+    web = policy.get("web")
+    if web is None:
+        web = {}
+    elif not isinstance(web, dict):
+        return False
     raw_blocked = web.get("blocked_domains")
     if raw_blocked is None:
         raw_blocked = policy.get("blocked_domains", [])
     raw_allowed = web.get("allowed_domains", [])
+    if not _is_str_list(raw_blocked) or not _is_str_list(raw_allowed):
+        return False
     raw_categories = web.get("blocked_categories")
     if raw_categories is None:
         raw_categories = policy.get("blocked_categories")
     if raw_categories is None:
         next_categories = set(DEFAULT_BLOCKED_CATEGORIES)
     else:
+        if not _is_str_list(raw_categories):
+            return False
         next_categories = {
             c.strip().lower() for c in raw_categories if c.strip().lower() in VALID_CATEGORIES
         }
     raw_safesearch = web.get("safesearch")
     if raw_safesearch is None:
         raw_safesearch = policy.get("safesearch", True)
+    if not isinstance(raw_safesearch, bool):
+        return False
     blocked = {normalize_domain(d) for d in raw_blocked if normalize_domain(d)}
     allowed = {normalize_domain(d) for d in raw_allowed if normalize_domain(d)}
     blocked_categories = next_categories
-    safesearch_enabled = bool(raw_safesearch)
-    policy_version = policy.get("version")
+    safesearch_enabled = raw_safesearch
+    policy_version = version
+    if persist:
+        save_policy_cache(policy, cache_path)
     log(
         f"policy v{policy_version}: blocking {sorted(blocked) or 'nothing'}, "
         f"categories={sorted(blocked_categories) or 'none'}, "
@@ -202,13 +449,28 @@ def apply_policy(policy: dict) -> bool:
     return True
 
 
+def load_cached_policy(path: Path | None = None) -> bool:
+    target = POLICY_CACHE_FILE if path is None else path
+    if not target.exists():
+        return False
+    try:
+        cached = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        log(f"cannot load policy cache from {target} ({error})")
+        return False
+    if apply_policy(cached, persist=False):
+        log(f"restored cached policy v{policy_version} from {target}")
+        return True
+    return False
+
+
 def poll_policy():
     while True:
         try:
             # SERVER comes from our own config (http/https only); replaced in G2
             with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:  # noqa: S310
                 policy = json.loads(response.read().decode("utf-8"))
-            apply_policy(policy)
+            apply_policy(policy, persist=True)
         except (OSError, ValueError) as error:
             log(f"cannot reach server ({error}), keeping last policy")
         time.sleep(POLL_SECONDS)
@@ -227,16 +489,18 @@ def parse_question(packet):
 
 
 def block_reason(name: str) -> str | None:
-    # Thứ tự ưu tiên 5 bậc theo docs/API.md mục 1.3:
+    # Thứ tự ưu tiên 5 bậc theo docs/API.md mục 1.3 (+ chặn điểm cuối DoH D11):
     # 1. Whitelist an toàn NT6 (luôn cho qua, server không thể ghi đè)
     if is_safe_whitelisted(name):
         return None
     # 2. allowed_domains của phụ huynh (thắng cả blocked_domains và blocked_categories)
     if matches_domain(name, allowed):
         return None
-    # 3. blocked_domains của phụ huynh
+    # 3. blocked_domains của phụ huynh & điểm cuối DoH công cộng (D11)
     if matches_domain(name, blocked):
         return "blocked_domains"
+    if matches_domain(name, DOH_ENDPOINTS):
+        return "doh_endpoint"
     # 4. Nhóm của tên miền (tra bảng categories.csv) nằm trong blocked_categories
     category = classify_domain(name)
     if category in blocked_categories:
@@ -247,6 +511,12 @@ def block_reason(name: str) -> str | None:
 
 def is_blocked(name: str) -> bool:
     return block_reason(name) is not None
+
+
+def build_nxdomain_reply(query: bytes, question_end: int) -> bytes:
+    query_id, flags = struct.unpack("!HH", query[:4])
+    flags = 0x8000 | (flags & 0x7900) | 0x0080 | RCODE_NXDOMAIN
+    return struct.pack("!HHHHHH", query_id, flags, 1, 0, 0, 0) + query[12:question_end]
 
 
 def build_block_reply(query, question_end, qtype):
@@ -307,9 +577,14 @@ def handle(sock, query, client):
         except OSError as error:
             log(f"FAIL  {name} (type {qtype}): {error}")
         return
+    if is_canary_domain(name):
+        sock.sendto(build_nxdomain_reply(query, question_end), client)
+        log(f"CANARY {name} -> NXDOMAIN (type {qtype})")
+        return
     reason = block_reason(name)
     if reason is not None:
         sock.sendto(build_block_reply(query, question_end, qtype), client)
+        record_block_notification(name, reason)
         log(f"BLOCK {name} ({reason}, type {qtype})")
         return
     safesearch_target = get_safesearch_target(name)
@@ -327,6 +602,10 @@ def handle(sock, query, client):
 
 class BlockPage(BaseHTTPRequestHandler):
     def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == LOCAL_EVENTS_PATH:
+            self._handle_blocked_events_ipc(parsed.query)
+            return
         host = (self.headers.get("Host") or "").split(":")[0]
         body = PAGE.format(host=html.escape(host), version=policy_version).encode("utf-8")
         self.send_response(200)
@@ -335,8 +614,69 @@ class BlockPage(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _handle_blocked_events_ipc(self, raw_query: str) -> None:
+        expected_token = os.environ.get("OGK_LOCAL_TOKEN", "")
+        if expected_token:
+            provided = self.headers.get("X-OGK-Local-Token", "")
+            if not hmac.compare_digest(provided, expected_token):
+                err = json.dumps({"error": "forbidden"}).encode("utf-8")
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+        params = parse_qs(raw_query)
+        try:
+            after_seq = max(0, int(params.get("after", ["0"])[0]))
+        except ValueError:
+            after_seq = 0
+        events, latest_seq = get_blocked_events_since(after_seq)
+        payload = json.dumps(
+            {"events": events, "latest_seq": latest_seq}, ensure_ascii=False
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def log_message(self, *args):
         pass
+
+
+def create_udp_socket(family: int, address: tuple[str, int]) -> socket.socket:
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    if family == socket.AF_INET6 and hasattr(socket, "IPV6_V6ONLY"):
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    if hasattr(socket, "SIO_UDP_CONNRESET"):
+        sock.ioctl(socket.SIO_UDP_CONNRESET, False)
+    sock.bind(address)
+    sock.settimeout(1)
+    return sock
+
+
+def bind_dns_sockets(port: int | None = None) -> list[socket.socket]:
+    listen_port = DNS_PORT if port is None else port
+    sockets = [create_udp_socket(socket.AF_INET, ("127.0.0.1", listen_port))]
+    try:
+        sockets.append(create_udp_socket(socket.AF_INET6, ("::1", listen_port)))
+    except OSError as error:
+        log(f"IPv6 loopback [::1]:{listen_port} unavailable ({error}), continuing on IPv4")
+    return sockets
+
+
+def serve_udp_socket(sock: socket.socket, stop_event: threading.Event | None = None) -> None:
+    while stop_event is None or not stop_event.is_set():
+        try:
+            query, client = sock.recvfrom(4096)
+        except (TimeoutError, ConnectionResetError):
+            continue
+        except OSError:
+            if stop_event is not None and stop_event.is_set():
+                break
+            raise
+        threading.Thread(target=handle, args=(sock, query, client), daemon=True).start()
 
 
 def main():
@@ -344,23 +684,24 @@ def main():
         f"loaded {len(CATEGORY_MAP)} categorized domains, "
         f"default blocked categories={sorted(blocked_categories)}"
     )
+    load_cached_policy()
     threading.Thread(target=poll_policy, daemon=True).start()
     web = ThreadingHTTPServer((SINKHOLE, BLOCK_PAGE_PORT), BlockPage)
     threading.Thread(target=web.serve_forever, daemon=True).start()
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    if hasattr(socket, "SIO_UDP_CONNRESET"):
-        sock.ioctl(socket.SIO_UDP_CONNRESET, False)
-    sock.bind(LISTEN)
-    sock.settimeout(1)
+    sockets = bind_dns_sockets()
+    bound_labels = [
+        f"[{s.getsockname()[0]}]:{s.getsockname()[1]}"
+        if s.family == socket.AF_INET6
+        else f"{s.getsockname()[0]}:{s.getsockname()[1]}"
+        for s in sockets
+    ]
     log(
-        f"DNS proxy on {LISTEN[0]}:{LISTEN[1]}, upstream {UPSTREAM[0]}, block page on http://{SINKHOLE}:{BLOCK_PAGE_PORT}"
+        f"DNS proxy on {', '.join(bound_labels)}, upstream {UPSTREAM[0]}, "
+        f"block page on http://{SINKHOLE}:{BLOCK_PAGE_PORT}"
     )
-    while True:
-        try:
-            query, client = sock.recvfrom(4096)
-        except (TimeoutError, ConnectionResetError):
-            continue
-        threading.Thread(target=handle, args=(sock, query, client), daemon=True).start()
+    for extra_sock in sockets[1:]:
+        threading.Thread(target=serve_udp_socket, args=(extra_sock,), daemon=True).start()
+    serve_udp_socket(sockets[0])
 
 
 if __name__ == "__main__":
