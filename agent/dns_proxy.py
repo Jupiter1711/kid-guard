@@ -45,7 +45,11 @@ def poll_policy():
             with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:  # noqa: S310
                 policy = json.loads(response.read().decode("utf-8"))
             if policy.get("version") != policy_version:
-                blocked = {d.lower().rstrip(".") for d in policy.get("blocked_domains", [])}
+                web = policy.get("web", policy)
+                domains = web.get("blocked_domains", []) if isinstance(web, dict) else None
+                if not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
+                    raise ValueError("invalid blocked_domains")
+                blocked = {d.lower().rstrip(".") for d in domains}
                 policy_version = policy.get("version")
                 log(f"policy v{policy_version}: blocking {sorted(blocked) or 'nothing'}")
         except (OSError, ValueError) as error:

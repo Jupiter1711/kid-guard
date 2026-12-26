@@ -5,16 +5,18 @@ import threading
 import time
 import tkinter as tk
 import urllib.request
-from datetime import date
+from datetime import datetime
 from pathlib import Path
+
+if __package__:
+    from .time_policy import VIETNAM, TimePolicy
+else:
+    from time_policy import VIETNAM, TimePolicy
 
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
 POLL_SECONDS = 10
-IDLE_LIMIT = 300
-GRACE_SECONDS = 60
 RELOCK_SECONDS = 5
-WARN_AT = (600, 300, 60)
 
 GREEN = "#2f6f4f"
 ORANGE = "#b26a00"
@@ -79,12 +81,14 @@ class Agent:
     def __init__(self, root):
         self.root = root
         saved = load_state()
-        self.policy = saved.get("policy") or {
-            "version": 0,
-            "quota_minutes": 90,
-            "blocked_domains": [],
-        }
-        self.day = saved.get("day", date.today().isoformat())
+        self.policy = saved.get("policy")
+        try:
+            self.time_policy = TimePolicy.from_policy(self.policy)
+        except ValueError:
+            self.policy = {"version": 0, "quota_minutes": 90, "blocked_domains": []}
+            self.time_policy = TimePolicy.from_policy(self.policy)
+        self.day = saved.get("day", datetime.now(VIETNAM).date().isoformat())
+        self.latest_policy = None
         self.used = float(saved.get("used_seconds", 0))
         self.online = None
         self.warned = set()
@@ -125,12 +129,8 @@ class Agent:
         while True:
             try:
                 policy = fetch_policy()
-                if policy.get("version") != self.policy.get("version"):
-                    self.policy = policy
-                    self.warned.clear()
-                    self.warn_text = ""
-                    self.over_since = None
-                    self.locked_once = False
+                time_policy = TimePolicy.from_policy(policy)
+                self.latest_policy = policy, time_policy
                 self.online = True
             except (OSError, ValueError):
                 self.online = False
@@ -140,25 +140,40 @@ class Agent:
         now = time.monotonic()
         delta = now - self.last_tick
         self.last_tick = now
-        today = date.today().isoformat()
+        latest = self.latest_policy
+        if latest and latest[0].get("version") != self.policy.get("version"):
+            self.policy, self.time_policy = latest
+            self.warned.clear()
+            self.warn_text = ""
+        local = datetime.now(VIETNAM)
+        today = local.date().isoformat()
         if today != self.day:
             self.day, self.used = today, 0.0
+            midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+            delta = min(delta, (local - midnight).total_seconds())
             self.warned.clear()
             self.warn_text = ""
             self.over_since = None
             self.locked_once = False
         locked = is_locked()
-        if not locked and idle_seconds() < IDLE_LIMIT and delta < 5:
+        idle_limit = self.time_policy.idle_limit_seconds
+        if not locked and delta < 5 and (idle_limit == 0 or idle_seconds() < idle_limit):
             self.used += delta
-        quota = self.policy["quota_minutes"] * 60
-        remaining = quota - self.used
-        if remaining > 0:
+        minutes, remaining, reason = self.time_policy.evaluate(local, self.used)
+        if reason == "outside_schedule":
+            self.big.config(text="Ngoài lịch", fg=RED)
+            self.message.config(text="Khung nửa giờ này chưa được phép dùng máy.")
+            if not locked:
+                lock_screen()
+            self.locked_once = remaining == 0
+            self.over_since = now if self.locked_once else None
+        elif reason == "allowed":
             self.over_since = None
             self.locked_once = False
-            self.show_remaining(remaining, quota)
+            self.show_remaining(remaining, minutes * 60)
         else:
             self.enforce(now, locked)
-        self.show_footer()
+        self.show_footer(minutes)
         if now - self.last_save >= 5:
             save_state({"day": self.day, "used_seconds": self.used, "policy": self.policy})
             self.last_save = now
@@ -167,24 +182,27 @@ class Agent:
     def show_remaining(self, remaining, quota):
         color = ORANGE if remaining <= 60 else GREEN
         self.big.config(text=f"Còn {format_time(remaining)}", fg=color)
-        for mark in WARN_AT:
+        for minutes in self.time_policy.warn_before_minutes:
+            mark = minutes * 60
             if quota > mark and remaining <= mark and mark not in self.warned:
                 self.warned.add(mark)
-                self.warn_text = f"Còn {mark // 60} phút nữa là hết giờ hôm nay."
+                self.warn_text = f"Còn {minutes} phút nữa là hết giờ hôm nay."
                 self.alert()
         self.message.config(text=self.warn_text)
 
     def enforce(self, now, locked):
+        grace = self.time_policy.grace_seconds
         self.big.config(text="Hết giờ", fg=RED)
         if locked:
             if self.locked_once:
-                self.over_since = now - GRACE_SECONDS + RELOCK_SECONDS
+                self.over_since = now
             self.message.config(text="Đã hết giờ dùng máy hôm nay.")
             return
         if self.over_since is None:
             self.over_since = now
             self.alert()
-        left = GRACE_SECONDS - (now - self.over_since)
+        timeout = RELOCK_SECONDS if self.locked_once else grace
+        left = timeout - (now - self.over_since)
         if left > 0:
             if self.locked_once:
                 self.message.config(
@@ -198,11 +216,15 @@ class Agent:
             self.locked_once = True
             lock_screen()
 
-    def show_footer(self):
-        domains = self.policy.get("blocked_domains", [])
-        blocked = ", ".join(domains) if domains else "chưa có"
+    def show_footer(self, minutes):
+        web = self.policy.get("web", self.policy)
+        domains = web.get("blocked_domains", []) if isinstance(web, dict) else None
+        if isinstance(domains, list) and all(isinstance(name, str) for name in domains):
+            blocked = ", ".join(domains) or "chưa có"
+        else:
+            blocked = "danh sách không hợp lệ"
         self.rule.config(
-            text=f"Bố mẹ cho phép {self.policy['quota_minutes']} phút/ngày · trang bị chặn: {blocked} · luật v{self.policy.get('version', 0)}"
+            text=f"Bố mẹ cho phép {minutes} phút hôm nay · Miền chặn theo luật: {blocked} · luật v{self.policy.get('version', 0)}"
         )
         if self.online is None:
             self.net.config(text="Đang kết nối tới server...")
