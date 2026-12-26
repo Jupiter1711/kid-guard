@@ -95,4 +95,15 @@ Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm 
 
 Hai mục minh bạch trong menu khay hiển thị thời gian đã dùng, trạng thái quota, số lần bị chặn theo nhãn và giải thích dữ liệu lưu/gửi. Có thể xem khi mất mạng. Không lưu danh sách ứng dụng được phép đã mở.
 
-Nếu khay không còn gửi tín hiệu, service yêu cầu Task Scheduler mở lại trong phiên trẻ. Sau 3 lỗi trong 120 giây, service dừng ghi hoạt động và gửi heartbeat sử dụng, tiếp tục áp dụng quota và chặn ứng dụng, đồng thời xếp cảnh báo `tray_failure` để gửi qua API sự kiện. Khi khay ổn định lại 120 giây, service tiếp tục ghi hoạt động. ACL thư mục SQLite chỉ cấp toàn quyền cho SYSTEM và Administrators. Kiểm tra bằng `icacls "%ProgramData%\OpenGuardKids"`.
+Nếu khay không còn gửi tín hiệu, service yêu cầu Task Scheduler mở lại trong phiên trẻ. Sau 3 lỗi trong 120 giây, service dừng cả việc ghi lịch sử hoạt động lẫn việc gửi heartbeat, tiếp tục áp dụng quota và chặn ứng dụng, đồng thời xếp cảnh báo `tray_failure` để gửi qua API sự kiện. Khi khay ổn định lại 120 giây, service tiếp tục ghi hoạt động. ACL thư mục SQLite chỉ cấp toàn quyền cho SYSTEM và Administrators. Kiểm tra bằng `icacls "%ProgramData%\OpenGuardKids"`.
+
+Trong thời gian tạm dừng, Agent vẫn tải luật, gửi cảnh báo lỗi khay và chuyển yêu cầu do trẻ chủ động tạo nếu server hỗ trợ. Các sự kiện hoạt động trước đó nằm trong SQLite đến khi giám sát hoạt động lại. Agent chỉ xóa những ID server xác nhận. Bộ đếm quota vẫn chạy để thực thi luật. Giờ server và lệnh của phụ huynh (kể cả cộng phút đã duyệt) phải chờ heartbeat hoạt động lại.
+
+Nếu trẻ không thể đăng nhập đủ lâu để khay phục hồi, mở CMD bằng quyền Administrator trong phiên phụ huynh và chạy khi service đang hoạt động.
+
+```bat
+cd /d "%ProgramFiles%\OpenGuardKids"
+python recovery.py
+```
+
+Lệnh yêu cầu bật lại giám sát và gửi lại heartbeat, không tự cấp phút hay gỡ khóa chờ luật. Nếu chưa có phiên trẻ, khay sẽ mở khi trẻ đăng nhập. Khi nâng cấp cài đặt cũ, chạy lại `python register_tray.py` bằng quyền quản trị từ thư mục cài để thay thế khay bị treo khi tác vụ chạy lại.

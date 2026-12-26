@@ -102,3 +102,68 @@ def test_pending_session_never_uses_demo_quota(tmp_path, monkeypatch):
     service.run(controller, store, Mock(pulse=0), agent)
     disconnect.assert_called_once_with(4)
     assert controller.used == 0
+
+
+def test_admin_resume_needs_no_child_session_and_preserves_quota(tmp_path, monkeypatch):
+    from agent import device, recovery
+
+    path = tmp_path / "agent.db"
+    store = service.Store(path)
+    store.set_paused(True)
+    win = Mock()
+    win.shell32.IsUserAnAdmin.return_value = 1
+    monkeypatch.setattr(ctypes, "windll", win, raising=False)
+    monkeypatch.setattr(device, "DATABASE", path)
+    assert recovery.request_resume()
+    controller = service.Controller(
+        {"used_seconds": 180, "policy": {"quota_minutes": 3}, "locked_once": True}
+    )
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    monkeypatch.setattr(controller, "poll_loop", lambda: None)
+    monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
+    service.run(controller, store, Mock(pulse=0))
+    assert not controller.paused.is_set()
+    assert not store.get("paused")
+    assert not store.get("resume_requested")
+    assert store.get("usage")["used_seconds"] == 180
+    store.set_paused(True)
+    assert not store.get("resume_requested")
+
+
+def test_recovery_after_midnight_waits_for_server_day(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from queue import SimpleQueue
+
+    clock = datetime(2026, 12, 7, 23, 59, 59, tzinfo=service.VIETNAM)
+    store = service.Store(tmp_path / "agent.db")
+    store.put("trusted_time", clock.isoformat())
+    store.set_paused(True)
+    assert store.request_resume()
+    controller = service.Controller(
+        {
+            "day": "2026-12-07",
+            "used_seconds": 180,
+            "locked_once": True,
+            "policy": {"quota_minutes": 3},
+        }
+    )
+    agent = Mock(cached=True, inbox=SimpleQueue())
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+
+    iterations = iter(range(2))
+
+    def tick(_):
+        if next(iterations) == 0:
+            assert controller.day == "2026-12-07"
+            assert not controller.paused.is_set()
+            assert controller.used == 180
+            agent.inbox.put((clock + timedelta(seconds=2), service.time.monotonic(), [], []))
+        else:
+            controller.stop.set()
+
+    monkeypatch.setattr(controller.stop, "wait", tick)
+    service.run(controller, store, Mock(pulse=0), agent)
+    assert controller.day == "2026-12-08"
+    assert controller.used == 0

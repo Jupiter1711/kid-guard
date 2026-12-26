@@ -139,12 +139,16 @@ class PendingWrites:
         self.events = deque()
         self.blocks = deque()
         self.settings = {}
+        self.pause_change = None
 
     def event(self, kind, detail):
         self.events.append(self.store.make_event(kind, detail))
 
     def flush(self):
         try:
+            if self.pause_change is not None:
+                self.store.set_paused(self.pause_change)
+                self.pause_change = None
             while self.settings:
                 key = next(iter(self.settings))
                 self.store.put(key, self.settings[key])
@@ -189,6 +193,13 @@ def run(controller, store, ipc, device=None):
         while not controller.stop.is_set():
             child = active_child()
             restart = watch.check(time.monotonic(), child[0] if child else None, ipc.pulse)
+            if watch.paused and controller.paused.is_set() and writes.pause_change is None:
+                try:
+                    if store.get("resume_requested", False):
+                        watch = TrayWatch()
+                        restart = child is not None
+                except sqlite3.Error as exc:
+                    servicemanager.LogErrorMsg(f"Cannot check resume request: {exc}")
             if watch.paused != controller.paused.is_set():
                 if watch.paused:
                     controller.paused.set()
@@ -196,7 +207,7 @@ def run(controller, store, ipc, device=None):
                     servicemanager.LogErrorMsg("OpenGuard Kids: tray failed 3 times in 120 seconds")
                 else:
                     controller.paused.clear()
-                writes.settings["paused"] = watch.paused
+                writes.pause_change = watch.paused
             if restart:
                 threading.Thread(target=restart_tray, daemon=True).start()
             idle = child[1] if child else 0
@@ -212,7 +223,7 @@ def run(controller, store, ipc, device=None):
                     writes.settings["trusted_time"] = clock.anchor.isoformat()
                 now = time.monotonic()
                 local = clock.now(now)
-                if clock.detect_change(datetime.now(VIETNAM), now):
+                if not watch.paused and clock.detect_change(datetime.now(VIETNAM), now):
                     writes.event("clock_changed", {"expected": local.isoformat()})
                 limit = controller.time_policy.idle_limit_seconds
                 device.state = (

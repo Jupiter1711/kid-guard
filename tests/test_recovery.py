@@ -46,3 +46,16 @@ def test_task_replaces_unresponsive_instance(monkeypatch):
 
         register_tray.register()
     assert scheduler.NewTask.return_value.Settings.MultipleInstances == 3
+
+
+def test_child_cannot_request_resume(monkeypatch):
+    import ctypes
+    from unittest.mock import Mock
+
+    from agent.recovery import request_resume
+
+    win = Mock()
+    win.shell32.IsUserAnAdmin.return_value = 0
+    monkeypatch.setattr(ctypes, "windll", win, raising=False)
+    with pytest.raises(PermissionError):
+        request_resume()

@@ -38,3 +38,26 @@ class TrayWatch:
             self.paused = True
         self.deadline = now + (WINDOW_SECONDS if self.paused else START_TIMEOUT)
         return True
+
+
+def request_resume():
+    import ctypes
+
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        raise PermissionError("Cần quyền quản trị viên")
+    if __package__:
+        from .cache import Store
+        from .device import DATABASE
+    else:
+        from cache import Store
+        from device import DATABASE
+    if not DATABASE.is_file():
+        raise FileNotFoundError("Chưa có cơ sở dữ liệu Agent")
+    return Store(DATABASE).request_resume()
+
+
+if __name__ == "__main__":
+    if request_resume():
+        print("Đã yêu cầu service bật lại giám sát và đồng bộ.")
+    else:
+        print("Giám sát không ở trạng thái tạm dừng.")

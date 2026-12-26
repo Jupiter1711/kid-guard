@@ -9,6 +9,7 @@ import os
 import sqlite3
 import time
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from queue import SimpleQueue
 from urllib.parse import urlsplit
@@ -80,6 +81,7 @@ def request(server, path, body=None, token=None):
 
 class Device:
     tokens_dirty = False
+    paused = None
 
     def persist_tokens(self):
         self.store.put("device", self.tokens)
@@ -101,13 +103,22 @@ class Device:
         self.version = checked[0]["version"]
         return checked
 
+    def authorized_request(self, path, body):
+        # Recheck immediately before each transmission, including after token rotation.
+        if self.paused is not None and self.paused.is_set():
+            if path == "/heartbeat" or (
+                path == "/events/batch" and any(e["kind"] != "tray_failure" for e in body["events"])
+            ):
+                raise InterruptedError("D7: paused activity transmission")
+        return request(self.server, path, body, self.tokens["access_token"])
+
     def send(self, path, body=None):
         if self.tokens_dirty:
             self.persist_tokens()
         if self.tokens.get("revoked"):
             raise Unauthorized("revoked")
         try:
-            return request(self.server, path, body, self.tokens["access_token"])
+            return self.authorized_request(path, body)
         except Unauthorized as exc:
             if exc.args[0] != "token_expired":
                 self.revoke()
@@ -123,7 +134,7 @@ class Device:
         self.tokens = updated
         self.tokens_dirty = True
         self.persist_tokens()
-        return request(self.server, path, body, self.tokens["access_token"])
+        return self.authorized_request(path, body)
 
     def revoke(self):
         self.tokens = {"child_id": self.tokens["child_id"], "revoked": True}
@@ -144,6 +155,7 @@ class Device:
         self.inbox.put((when, time.monotonic(), commands, confirmed))
 
     def sync(self, controller):
+        self.paused = controller.paused
         next_beat = 0
         while not controller.stop.is_set():
             try:
@@ -158,7 +170,10 @@ class Device:
                     controller.latest_policy = checked
                     self.cached = checked
                 controller.online = True
-                for sync in (self.store.flush, self.store.sync_requests):
+                for sync in (
+                    partial(self.store.flush, paused=controller.paused.is_set),
+                    self.store.sync_requests,
+                ):
                     try:
                         sync(self.send)
                     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
@@ -172,7 +187,9 @@ class Device:
             except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                 controller.online = False
             delay = (
-                10 if controller.paused.is_set() else max(1, min(10, next_beat - time.monotonic()))
+                10
+                if controller.paused.is_set() or not self.cached
+                else max(1, min(10, next_beat - time.monotonic()))
             )
             controller.stop.wait(delay)
 
