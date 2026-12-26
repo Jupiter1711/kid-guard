@@ -224,7 +224,7 @@ class KidsService(win32serviceutil.ServiceFramework):
                 self.stop.wait(1)
         if self.stop.is_set():
             return
-        with serve(TOKEN_PATH.read_text(encoding="ascii")) as ipc:
+        with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
             run(self.controller, self.store, ipc, self.device)
 
     def SvcStop(self):
