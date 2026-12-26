@@ -11,6 +11,7 @@ TASK_ACTION_EXEC = 0
 TASK_LOGON_INTERACTIVE_TOKEN = 3
 TASK_CREATE_OR_UPDATE = 6
 TASK_RUNLEVEL_LUA = 0
+TASK_INSTANCES_STOP_EXISTING = 3
 
 
 def register():
@@ -24,6 +25,7 @@ def register():
     task.Settings.DisallowStartIfOnBatteries = False
     task.Settings.StopIfGoingOnBatteries = False
     task.Settings.ExecutionTimeLimit = "PT0S"
+    task.Settings.MultipleInstances = TASK_INSTANCES_STOP_EXISTING
     task.Triggers.Create(TASK_TRIGGER_LOGON).UserId = user
     action = task.Actions.Create(TASK_ACTION_EXEC)
     action.Path = str(Path(sys.executable).with_name("pythonw.exe"))

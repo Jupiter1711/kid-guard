@@ -31,3 +31,18 @@ def test_pause_survives_session_change_until_healthy():
     for tick in range(63, 183):
         watch.check(tick, 1, tick)
     assert not watch.paused
+
+
+def test_task_replaces_unresponsive_instance(monkeypatch):
+    import sys
+    from unittest.mock import Mock, patch
+
+    scheduler = Mock()
+    win32 = Mock()
+    win32.client.Dispatch.return_value = scheduler
+    monkeypatch.setenv("COMPUTERNAME", "VM")
+    with patch.dict(sys.modules, {"win32com": win32, "win32com.client": win32.client}):
+        from agent import register_tray
+
+        register_tray.register()
+    assert scheduler.NewTask.return_value.Settings.MultipleInstances == 3
