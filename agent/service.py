@@ -3,6 +3,7 @@
 import ctypes
 import os
 import threading
+import time
 from pathlib import Path
 
 import pywintypes
@@ -13,8 +14,10 @@ import win32ts
 
 if __package__:
     from .agent import Controller, load_state, save_state
+    from .apps import enforce
     from .ipc import TOKEN_PATH, serve
 else:
+    from apps import enforce
     from ipc import TOKEN_PATH, serve
 
     from agent import Controller, load_state, save_state
@@ -79,8 +82,31 @@ def disconnect_child(session):
         servicemanager.LogErrorMsg(f"Không ngắt được phiên {session}: {exc.winerror}")
 
 
+def monitor_apps(controller):
+    while not controller.stop.wait(1):
+        child = active_child()
+        policy = controller.policy
+        apps = policy.get("apps")
+        if child and isinstance(apps, dict):
+
+            def current(child=child, policy=policy):
+                session = active_child()
+                return (
+                    session
+                    and session[0] == child[0]
+                    and controller.policy is policy
+                    and not controller.stop.is_set()
+                )
+
+            for message in enforce(child[0], apps.get("rules"), current):
+                controller.app_notice = (time.monotonic() + 6, message)
+
+
 def run(controller, path, ipc):
     poller = threading.Thread(target=controller.poll_loop, daemon=True)
+    controller.app_notice = (0, "")
+    monitor = threading.Thread(target=monitor_apps, args=(controller,), daemon=True)
+    monitor.start()
     poller.start()
     previously_blocked = False
     try:
@@ -94,9 +120,10 @@ def run(controller, path, ipc):
             if blocked and not previously_blocked:
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
             previously_blocked = blocked
+            expires, message = controller.app_notice
             ipc.status = {
                 "title": controller.title,
-                "notice": controller.notice,
+                "notice": message if time.monotonic() < expires else controller.notice,
                 "online": controller.online,
             }
             if controller.last_tick - controller.last_save >= 5:
@@ -106,6 +133,7 @@ def run(controller, path, ipc):
     finally:
         controller.stop.set()
         save_state(controller.snapshot(), path)
+        monitor.join(timeout=1)
         poller.join(timeout=6)
 
 
