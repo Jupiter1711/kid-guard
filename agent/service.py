@@ -191,6 +191,9 @@ class KidsService(win32serviceutil.ServiceFramework):
 
     def __init__(self, args):
         super().__init__(args)
+        self.stop = threading.Event()
+
+    def load_startup_state(self):
         self.store = Store(DATABASE)
         previous = Path(__file__).with_name("service-state.json")
         self.store.migrate(
@@ -201,14 +204,32 @@ class KidsService(win32serviceutil.ServiceFramework):
         if self.device:
             saved["policy"] = self.device.cached[0] if self.device.cached else None
         self.controller = Controller(saved)
+        self.controller.stop = self.stop
 
     def SvcDoRun(self):
+        warned = False
+        while not self.stop.is_set():
+            try:
+                self.load_startup_state()
+                break
+            except sqlite3.Error as exc:
+                if not is_busy(exc):
+                    raise
+                if not warned:
+                    servicemanager.LogErrorMsg(f"Waiting for Agent SQLite: {exc}")
+                    warned = True
+                child = active_child()
+                if child:
+                    disconnect_child(child[0])
+                self.stop.wait(1)
+        if self.stop.is_set():
+            return
         with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
             run(self.controller, self.store, ipc, self.device)
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
-        self.controller.stop.set()
+        self.stop.set()
 
     SvcShutdown = SvcStop
 
