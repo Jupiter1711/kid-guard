@@ -15,7 +15,6 @@ else:
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
 POLL_SECONDS = 10
-RELOCK_SECONDS = 5
 
 GREEN = "#2f6f4f"
 ORANGE = "#b26a00"
@@ -93,7 +92,7 @@ class Controller:
         self.warned = set()
         self.warn_text = ""
         self.over_since = None
-        self.locked_once = False
+        self.locked_once = bool(saved.get("locked_once"))
         self.last_tick = time.monotonic()
         self.last_save = 0.0
 
@@ -147,7 +146,12 @@ class Controller:
         return disconnect
 
     def snapshot(self):
-        return {"day": self.day, "used_seconds": self.used, "policy": self.policy}
+        return {
+            "day": self.day,
+            "used_seconds": self.used,
+            "policy": self.policy,
+            "locked_once": self.locked_once,
+        }
 
     def show_remaining(self, remaining, quota):
         color = ORANGE if remaining <= 60 else GREEN
@@ -171,13 +175,10 @@ class Controller:
         if self.over_since is None:
             self.over_since = now
             self.alert_pending = True
-        timeout = RELOCK_SECONDS if self.locked_once else grace
+        timeout = 0 if self.locked_once else grace
         left = timeout - (now - self.over_since)
         if left > 0:
-            if self.locked_once:
-                self.notice = f"Hôm nay đã hết giờ. Máy sẽ khóa lại sau {int(left) + 1} giây."
-            else:
-                self.notice = f"Hết giờ rồi. Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé."
+            self.notice = f"Hết giờ rồi. Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé."
         else:
             self.locked_once = True
             return True

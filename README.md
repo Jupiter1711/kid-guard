@@ -75,6 +75,6 @@ sc.exe query OpenGuardKids
 sc.exe qfailure OpenGuardKids
 ```
 
-Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu `service-state.json` riêng trong thư mục cài đặt. Bản service này chỉ ghi nhận quyết định khóa vào Event Viewer. Dùng chế độ script ở trên khi cần khóa trong demo. Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
+Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu `service-state.json` riêng trong thư mục cài đặt. Khi ngoài lịch hoặc hết ân hạn, service ngắt phiên bằng WTSDisconnectSession. Nếu đăng nhập lại khi đã hết giờ, service ngắt lại ở lần kiểm tra tiếp theo (mỗi giây). Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
 
 Trước khi cài service, chạy `python -m pip install pystray pillow` cho mọi người dùng. Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Trong phiên `be`, đặt shortcut chạy `pythonw.exe "%ProgramFiles%\OpenGuardKids\tray.py"` trong `shell:startup` và mở shortcut. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
