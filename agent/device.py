@@ -4,7 +4,9 @@ import base64
 import hashlib
 import http.client
 import json
+import logging
 import os
+import sqlite3
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,10 +15,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 if __package__:
-    from .cache import Store
+    from .cache import Store, is_busy
     from .time_policy import TimePolicy
 else:
-    from cache import Store
+    from cache import Store, is_busy
     from time_policy import TimePolicy
 
 DATABASE = Path(os.environ.get("ProgramData", ".")) / "OpenGuardKids" / "agent.db"
@@ -72,6 +74,12 @@ def request(server, path, body=None, token=None):
 
 
 class Device:
+    tokens_dirty = False
+
+    def persist_tokens(self):
+        self.store.put("device", self.tokens)
+        self.tokens_dirty = False
+
     def __init__(self, store):
         self.store = store
         self.tokens = store.get("device")
@@ -87,6 +95,8 @@ class Device:
         return checked
 
     def send(self, path, body=None):
+        if self.tokens_dirty:
+            self.persist_tokens()
         if self.tokens.get("revoked"):
             raise Unauthorized("revoked")
         try:
@@ -103,13 +113,15 @@ class Device:
             raise
         if any(updated[k] != self.tokens[k] for k in ("device_id", "child_id")):
             raise ValueError("Sai thiết bị")
-        self.store.put("device", updated)
         self.tokens = updated
+        self.tokens_dirty = True
+        self.persist_tokens()
         return request(self.server, path, body, self.tokens["access_token"])
 
     def revoke(self):
         self.tokens = {"child_id": self.tokens["child_id"], "revoked": True}
-        self.store.put("device", self.tokens)
+        self.tokens_dirty = True
+        self.persist_tokens()
 
     def sync(self, controller):
         while not controller.stop.is_set():
@@ -122,6 +134,12 @@ class Device:
                     controller.latest_policy = checked
                 controller.online = True
                 self.store.flush(self.send)
+            except sqlite3.Error as exc:
+                logging.error("Device database error: %s", exc)
+                controller.online = False
+                if is_busy(exc):
+                    controller.stop.wait(1)
+                    continue
             except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                 controller.online = False
             controller.stop.wait(10)
