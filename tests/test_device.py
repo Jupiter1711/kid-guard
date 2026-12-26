@@ -71,3 +71,53 @@ def test_pending_restarts_and_accepts_only_verified_policy(tmp_path, monkeypatch
         controller.stop.is_set.side_effect = [False, True]
         agent.sync(controller)
     assert device.Device(store).cached[0] == policy
+
+
+def test_paused_device_only_sends_alert_and_explicit_requests(tmp_path):
+    import threading
+    from uuid import uuid4
+
+    agent = device.Device.__new__(device.Device)
+    agent.store = device.Store(tmp_path / "db")
+    agent.store.event("session_blocked", {})
+    agent.store.event("tray_failure", {})
+    agent.store.submit({"kind": "extra_time", "id": str(uuid4()), "minutes": 5, "reason": "học"})
+    controller = Mock(paused=threading.Event())
+    controller.paused.set()
+    controller.stop.is_set.side_effect = [False, True]
+    agent.cached = ({"version": 1}, None)
+    agent.checked = Mock(return_value=agent.cached)
+    agent.send = Mock(side_effect=[{}, {"accepted_ids": []}, {"responses": []}])
+    agent.sync(controller)
+    assert [c.args[0] for c in agent.send.call_args_list] == [
+        "/policy",
+        "/events/batch",
+        "/child-requests/sync",
+    ]
+    assert [e["kind"] for e in agent.send.call_args_list[1].args[1]["events"]] == ["tray_failure"]
+
+
+@pytest.mark.parametrize(
+    "path,body", [("/heartbeat", {}), ("/events/batch", {"events": [{"kind": "session_blocked"}]})]
+)
+def test_pause_during_refresh_prevents_activity_retry(monkeypatch, path, body):
+    import threading
+
+    agent = device.Device.__new__(device.Device)
+    agent.server = "https://example.test"
+    agent.store = Mock()
+    agent.tokens = {"device_id": "dev", "child_id": 1, "access_token": "a", "refresh_token": "b"}
+    agent.paused = threading.Event()
+
+    def respond(server, url, *args):
+        if url == "/token/refresh":
+            agent.paused.set()
+            return dict(agent.tokens, access_token="new")
+        raise device.Unauthorized("token_expired")
+
+    send = Mock(side_effect=respond)
+    monkeypatch.setattr(device, "request", send)
+    with pytest.raises(OSError):
+        agent.send(path, body)
+    assert send.call_count == 2
+    assert agent.tokens["access_token"] == "new"

@@ -54,16 +54,30 @@ class Store:
                 "INSERT OR IGNORE INTO events VALUES (?,?)", (event["event_id"], json.dumps(event))
             )
 
-    def pending(self):
+    def request_resume(self):
         with self.transaction() as db:
-            return [
-                json.loads(row[0])
-                for row in db.execute("SELECT body FROM events ORDER BY rowid LIMIT 50")
-            ]
+            result = db.execute("""INSERT OR REPLACE INTO settings(key,value)
+                SELECT 'resume_requested','true' FROM settings WHERE key='paused' AND value='true'""")
+            return result.rowcount == 1
 
-    def flush(self, send):
-        batch = self.pending()
-        if not batch:
+    def set_paused(self, paused):
+        with self.transaction() as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES ('paused',?)", (json.dumps(paused),))
+            db.execute("DELETE FROM settings WHERE key='resume_requested'")
+
+    def pending(self, alerts_only=False):
+        with self.transaction() as db:
+            if alerts_only:
+                rows = db.execute("""SELECT body FROM events
+                    WHERE json_extract(body,'$.kind')='tray_failure' ORDER BY rowid LIMIT 50""")
+            else:
+                rows = db.execute("SELECT body FROM events ORDER BY rowid LIMIT 50")
+            return [json.loads(row[0]) for row in rows]
+
+    def flush(self, send, *, paused=None):
+        alerts_only = bool(paused and paused())
+        batch = self.pending(alerts_only)
+        if not batch or (not alerts_only and paused and paused()):
             return
         response = send("/events/batch", {"events": batch})
         accepted = response.get("accepted_ids")

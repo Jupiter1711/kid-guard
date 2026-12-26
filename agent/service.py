@@ -23,12 +23,14 @@ if __package__:
     from .device import DATABASE, Device
     from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
+    from .recovery import TrayWatch
 else:
     from apps import enforce
     from cache import Store, is_busy
     from device import DATABASE, Device
     from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
+    from recovery import TrayWatch
 
     from agent import Controller, load_state
 
@@ -109,8 +111,24 @@ def monitor_apps(controller, writes):
                 )
 
             for message in enforce(child[0], apps.get("rules"), current):
-                writes.blocks.append((controller.day, message))
+                if not controller.paused.is_set():
+                    writes.blocks.append((controller.day, message))
                 controller.app_notice = (time.monotonic() + 6, message)
+
+
+def restart_tray():
+    import pythoncom
+    import win32com.client
+
+    pythoncom.CoInitialize()
+    try:
+        scheduler = win32com.client.Dispatch("Schedule.Service")
+        scheduler.Connect()
+        scheduler.GetFolder("\\").GetTask("OpenGuardKidsTray").Run("")
+    except pywintypes.com_error as exc:
+        servicemanager.LogErrorMsg(f"Tray startup failed: {exc.hresult}")
+    finally:
+        pythoncom.CoUninitialize()
 
 
 class PendingWrites:
@@ -121,12 +139,16 @@ class PendingWrites:
         self.events = deque()
         self.blocks = deque()
         self.settings = {}
+        self.pause_change = None
 
     def event(self, kind, detail):
         self.events.append(self.store.make_event(kind, detail))
 
     def flush(self):
         try:
+            if self.pause_change is not None:
+                self.store.set_paused(self.pause_change)
+                self.pause_change = None
             while self.settings:
                 key = next(iter(self.settings))
                 self.store.put(key, self.settings[key])
@@ -144,7 +166,11 @@ class PendingWrites:
         return True
 
 
-def run(controller, store, ipc, device=None, *, saved_time=None):
+def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
+    watch = TrayWatch(paused)
+    controller.paused = threading.Event()
+    if watch.paused:
+        controller.paused.set()
     poller = threading.Thread(
         target=device.sync if device else controller.poll_loop,
         args=(controller,) if device else (),
@@ -165,6 +191,24 @@ def run(controller, store, ipc, device=None, *, saved_time=None):
     try:
         while not controller.stop.is_set():
             child = active_child()
+            restart = watch.check(time.monotonic(), child[0] if child else None, ipc.pulse)
+            if watch.paused and controller.paused.is_set() and writes.pause_change is None:
+                try:
+                    if store.get("resume_requested", False):
+                        watch = TrayWatch()
+                        restart = child is not None
+                except sqlite3.Error as exc:
+                    servicemanager.LogErrorMsg(f"Cannot check resume request: {exc}")
+            if watch.paused != controller.paused.is_set():
+                if watch.paused:
+                    controller.paused.set()
+                    writes.event("tray_failure", {"collection": "paused"})
+                    servicemanager.LogErrorMsg("OpenGuard Kids: tray failed 3 times in 120 seconds")
+                else:
+                    controller.paused.clear()
+                writes.pause_change = watch.paused
+            if restart:
+                threading.Thread(target=restart_tray, daemon=True).start()
             idle = child[1] if child else 0
             commands, confirmed = (), ()
             local = None
@@ -179,7 +223,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None):
                     writes.settings["trusted_time"] = clock.anchor.isoformat()
                 now = time.monotonic()
                 local = clock.now(now)
-                if clock.detect_change(datetime.now(VIETNAM), now):
+                if not watch.paused and clock.detect_change(datetime.now(VIETNAM), now):
                     writes.event("clock_changed", {"expected": local.isoformat()})
                 limit = controller.time_policy.idle_limit_seconds
                 device.state = (
@@ -198,7 +242,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None):
                 if not previously_blocked:
                     writes.settings["usage"] = controller.snapshot()
                 disconnect_child(child[0])
-            if blocked and not previously_blocked:
+            if blocked and not previously_blocked and not watch.paused:
                 writes.blocks.append((controller.day, controller.title))
                 writes.event("session_blocked", {})
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
@@ -209,7 +253,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None):
                 "day": controller.day,
                 "used_seconds": int(controller.used),
                 "paired": bool(device and not device.tokens.get("revoked")),
-                "collecting": True,
+                "collecting": not watch.paused,
                 "notice": message if time.monotonic() < expires else controller.notice,
                 "online": controller.online,
             }
@@ -249,6 +293,7 @@ class KidsService(win32serviceutil.ServiceFramework):
             saved["policy"] = self.device.cached[0] if self.device.cached else None
         self.controller = Controller(saved)
         self.saved_time = self.store.get("trusted_time")
+        self.paused = self.store.get("paused", False)
         self.controller.stop = self.stop
 
     def SvcDoRun(self):
@@ -270,7 +315,14 @@ class KidsService(win32serviceutil.ServiceFramework):
         if self.stop.is_set():
             return
         with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
-            run(self.controller, self.store, ipc, self.device, saved_time=self.saved_time)
+            run(
+                self.controller,
+                self.store,
+                ipc,
+                self.device,
+                saved_time=self.saved_time,
+                paused=self.paused,
+            )
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
