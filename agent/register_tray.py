@@ -1,6 +1,7 @@
 """Register a visible interactive task with the standard child's token."""
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -21,7 +22,7 @@ def tray_python():
     try:
         root = Path(winreg.QueryValue(winreg.HKEY_LOCAL_MACHINE, key)).resolve(strict=True)
         interpreter = (root / "pythonw.exe").resolve(strict=True)
-    except FileNotFoundError:
+    except OSError:
         raise SystemExit("Không tìm thấy Python cài cho mọi người dùng.") from None
     if (
         sys.prefix != sys.base_prefix
@@ -36,9 +37,21 @@ def tray_python():
     except FileNotFoundError:
         # install-service.cmd registers the tray before installing the service.
         return interpreter
-    with service:
-        image = winreg.QueryValueEx(service, "ImagePath")[0]
-    if Path(os.path.expandvars(image.strip('"'))).resolve(strict=True).parent != root:
+    try:
+        with service:
+            image = winreg.QueryValueEx(service, "ImagePath")[0]
+        # SCM stores a command line, possibly with a quoted path and arguments.
+        match = re.fullmatch(
+            r'(?i)("?)([^"]+?\.exe)\1(?:\s+.*)?', os.path.expandvars(image).strip()
+        )
+        if not match:
+            raise SystemExit("Đường dẫn service không hợp lệ.")
+        host = Path(match[2]).resolve(strict=True)
+    except OSError:
+        raise SystemExit(
+            "Không tìm thấy đường dẫn service. Kiểm tra cài đặt OpenGuardKids."
+        ) from None
+    if host != root / "pythonservice.exe":
         raise SystemExit("Python không khớp với bản đang chạy service.")
     return interpreter
 

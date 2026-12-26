@@ -90,7 +90,19 @@ def test_admin_recovery_retries_locked_store(tmp_path, monkeypatch, release):
     assert store.get("paused")
 
 
-@pytest.mark.parametrize("setup", ["install", "upgrade", "other_service", "venv", "missing"])
+@pytest.mark.parametrize(
+    "setup",
+    [
+        "install",
+        "upgrade",
+        "other_service",
+        "venv",
+        "missing",
+        "stale",
+        "missing_value",
+        "arguments",
+    ],
+)
 def test_tray_requires_machine_python(tmp_path, monkeypatch, setup):
     import sys
     from unittest.mock import MagicMock, Mock, patch
@@ -106,8 +118,13 @@ def test_tray_requires_machine_python(tmp_path, monkeypatch, setup):
     if setup == "other_service":
         host = tmp_path / "other" / host.name
         host.parent.mkdir()
-    host.touch()
+    if setup != "stale":
+        host.touch()
     registry.QueryValueEx.return_value = (f'"{host}"', 1)
+    if setup == "arguments":
+        registry.QueryValueEx.return_value = (f'"{host}" --flag', 1)
+    if setup == "missing_value":
+        registry.QueryValueEx.side_effect = FileNotFoundError
     for name in ("python.exe", "pythonw.exe"):
         (tmp_path / name).touch()
     with patch.dict(
@@ -120,7 +137,7 @@ def test_tray_requires_machine_python(tmp_path, monkeypatch, setup):
         monkeypatch.setattr(
             sys, "prefix", str(tmp_path / "venv") if setup == "venv" else sys.base_prefix
         )
-        if setup in ("install", "upgrade"):
+        if setup in ("install", "upgrade", "arguments"):
             assert register_tray.tray_python() == (tmp_path / "pythonw.exe").resolve()
         else:
             with pytest.raises(SystemExit):
