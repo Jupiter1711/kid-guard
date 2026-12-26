@@ -2,8 +2,10 @@
 
 import ctypes
 import os
+import sqlite3
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import pywintypes
@@ -13,14 +15,18 @@ import win32serviceutil
 import win32ts
 
 if __package__:
-    from .agent import Controller, load_state, save_state
+    from .agent import Controller, load_state
     from .apps import enforce
+    from .cache import Store, is_busy
+    from .device import DATABASE, Device
     from .ipc import TOKEN_PATH, serve
 else:
     from apps import enforce
+    from cache import Store, is_busy
+    from device import DATABASE, Device
     from ipc import TOKEN_PATH, serve
 
-    from agent import Controller, load_state, save_state
+    from agent import Controller, load_state
 
 
 # WTSINFOEXW level 1, through CurrentTime. Windows 10/11.
@@ -102,22 +108,61 @@ def monitor_apps(controller):
                 controller.app_notice = (time.monotonic() + 6, message)
 
 
-def run(controller, path, ipc):
-    poller = threading.Thread(target=controller.poll_loop, daemon=True)
+class PendingWrites:
+    """Retry local writes on later ticks without blocking session enforcement."""
+
+    def __init__(self, store):
+        self.store = store
+        self.events = deque()
+        self.settings = {}
+
+    def event(self, kind, detail):
+        self.events.append(self.store.make_event(kind, detail))
+
+    def flush(self):
+        try:
+            while self.settings:
+                key = next(iter(self.settings))
+                self.store.put(key, self.settings[key])
+                del self.settings[key]
+            while self.events:
+                self.store.insert_event(self.events[0])
+                self.events.popleft()
+        except sqlite3.Error as exc:
+            reason = "busy" if is_busy(exc) else "write failed"
+            servicemanager.LogErrorMsg(f"Agent SQLite {reason}: {exc}")
+            return False
+        return True
+
+
+def run(controller, store, ipc, device=None):
+    poller = threading.Thread(
+        target=device.sync if device else controller.poll_loop,
+        args=(controller,) if device else (),
+        daemon=True,
+    )
     controller.app_notice = (0, "")
     monitor = threading.Thread(target=monitor_apps, args=(controller,), daemon=True)
     monitor.start()
     poller.start()
+    writes = PendingWrites(store)
     previously_blocked = False
     try:
         while not controller.stop.is_set():
             child = active_child()
-            blocked = controller.step(child is None, child[1] if child else 0)
+            if device and device.cached is None:
+                controller.title = "Chờ luật"
+                controller.notice = "Chờ xác minh luật của phụ huynh."
+                controller.last_tick = time.monotonic()
+                blocked = child is not None
+            else:
+                blocked = controller.step(child is None, child[1] if child else 0)
             if blocked and child:
                 if not previously_blocked:
-                    save_state(controller.snapshot(), path)
+                    writes.settings["usage"] = controller.snapshot()
                 disconnect_child(child[0])
             if blocked and not previously_blocked:
+                writes.event("session_blocked", {})
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
             previously_blocked = blocked
             expires, message = controller.app_notice
@@ -127,12 +172,15 @@ def run(controller, path, ipc):
                 "online": controller.online,
             }
             if controller.last_tick - controller.last_save >= 5:
-                save_state(controller.snapshot(), path)
+                writes.settings["usage"] = controller.snapshot()
                 controller.last_save = controller.last_tick
+            writes.flush()
             controller.stop.wait(1)
     finally:
         controller.stop.set()
-        save_state(controller.snapshot(), path)
+        writes.settings["usage"] = controller.snapshot()
+        if not writes.flush():
+            servicemanager.LogErrorMsg("Agent stopped with unsaved data")
         monitor.join(timeout=1)
         poller.join(timeout=6)
 
@@ -143,16 +191,45 @@ class KidsService(win32serviceutil.ServiceFramework):
 
     def __init__(self, args):
         super().__init__(args)
-        self.state_path = Path(__file__).with_name("service-state.json")
-        self.controller = Controller(load_state(self.state_path))
+        self.stop = threading.Event()
+
+    def load_startup_state(self):
+        self.store = Store(DATABASE)
+        previous = Path(__file__).with_name("service-state.json")
+        self.store.migrate(
+            load_state(previous if previous.exists() else previous.with_name("state.json"))
+        )
+        saved = self.store.get("usage")
+        self.device = Device(self.store) if self.store.get("device") else None
+        if self.device:
+            saved["policy"] = self.device.cached[0] if self.device.cached else None
+        self.controller = Controller(saved)
+        self.controller.stop = self.stop
 
     def SvcDoRun(self):
+        warned = False
+        while not self.stop.is_set():
+            try:
+                self.load_startup_state()
+                break
+            except sqlite3.Error as exc:
+                if not is_busy(exc):
+                    raise
+                if not warned:
+                    servicemanager.LogErrorMsg(f"Waiting for Agent SQLite: {exc}")
+                    warned = True
+                child = active_child()
+                if child:
+                    disconnect_child(child[0])
+                self.stop.wait(1)
+        if self.stop.is_set():
+            return
         with serve(TOKEN_PATH.read_text(encoding="ascii")) as ipc:
-            run(self.controller, self.state_path, ipc)
+            run(self.controller, self.store, ipc, self.device)
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
-        self.controller.stop.set()
+        self.stop.set()
 
     SvcShutdown = SvcStop
 

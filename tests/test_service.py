@@ -20,8 +20,9 @@ def test_headless_stop_saves_quota(tmp_path, monkeypatch):
     monkeypatch.setattr(controller, "poll_loop", lambda: None)
     monkeypatch.setattr(service, "monitor_apps", lambda _: None)
     monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
-    service.run(controller, path, Mock())
-    assert service.load_state(path)["used_seconds"] == 35
+    store = service.Store(path)
+    service.run(controller, store, Mock())
+    assert store.get("usage")["used_seconds"] == 35
     assert controller.stop.is_set()
 
 
@@ -42,3 +43,93 @@ def test_relogin_after_service_restart_does_not_repeat_grace():
     )
     assert controller.step(False, 0)
     assert service.Controller(controller.snapshot()).step(False, 0)
+
+
+def test_locked_db_does_not_interrupt_enforcement(tmp_path, monkeypatch):
+    store = service.Store(tmp_path / "test.db")
+    controller = service.Controller(
+        {"used_seconds": 180, "policy": {"quota_minutes": 3}, "locked_once": True}
+    )
+    monkeypatch.setattr(service, "active_child", lambda: (7, 0))
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    monkeypatch.setattr(controller, "poll_loop", lambda: None)
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    with store.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+
+        def release(_):
+            if db.in_transaction:
+                db.rollback()
+            else:
+                controller.stop.set()
+
+        monkeypatch.setattr(controller.stop, "wait", release)
+        service.run(controller, store, Mock(pulse=0))
+    assert disconnect.call_count == 2
+    assert len(store.pending()) == 1
+    assert store.get("usage")["locked_once"]
+
+
+def test_pending_session_never_uses_demo_quota(tmp_path, monkeypatch):
+    store = service.Store(tmp_path / "agent.db")
+    controller = service.Controller({})
+    agent = Mock(cached=None)
+    monkeypatch.setattr(service, "active_child", lambda: (4, 0))
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
+    service.run(controller, store, Mock(pulse=0), agent)
+    disconnect.assert_called_once_with(4)
+    assert controller.used == 0
+
+
+def test_startup_waits_for_db_and_disconnects_only_child(tmp_path, monkeypatch):
+    path = tmp_path / "startup.db"
+    store = service.Store(path)
+    store.put("usage", {"used_seconds": 42})
+    monkeypatch.setattr(service, "DATABASE", path)
+    monkeypatch.setattr(service, "load_state", lambda _: {})
+    monkeypatch.setattr(service, "active_child", lambda: (8, 0))
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    monkeypatch.setattr(service, "TOKEN_PATH", Mock())
+    worker = service.KidsService.__new__(service.KidsService)
+    worker.stop = service.threading.Event()
+    with (
+        store.transaction() as db,
+        patch.object(service, "serve") as serve,
+        patch.object(service, "run") as run,
+    ):
+        db.execute("BEGIN EXCLUSIVE")
+
+        def release(_):
+            serve.assert_not_called()
+            db.rollback()
+
+        monkeypatch.setattr(worker.stop, "wait", release)
+        worker.SvcDoRun()
+        disconnect.assert_called_once_with(8)
+        serve.assert_called_once()
+        run.assert_called_once()
+        assert worker.controller.used == 42
+        assert worker.controller.stop is worker.stop
+
+
+def test_stop_interrupts_startup_wait(tmp_path, monkeypatch):
+    path = tmp_path / "busy.db"
+    monkeypatch.setattr(service, "DATABASE", path)
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    worker = service.KidsService.__new__(service.KidsService)
+    worker.stop = service.threading.Event()
+    monkeypatch.setattr(worker.stop, "wait", lambda _: worker.stop.set())
+    with (
+        service.Store(path).transaction() as db,
+        patch.object(service, "serve") as serve,
+        patch.object(service, "disconnect_child") as disconnect,
+    ):
+        db.execute("BEGIN EXCLUSIVE")
+        worker.SvcDoRun()
+        serve.assert_not_called()
+        disconnect.assert_not_called()
