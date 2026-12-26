@@ -150,7 +150,13 @@ def run(controller, store, ipc, device=None):
     try:
         while not controller.stop.is_set():
             child = active_child()
-            blocked = controller.step(child is None, child[1] if child else 0)
+            if device and device.cached is None:
+                controller.title = "Chờ luật"
+                controller.notice = "Chờ xác minh luật của phụ huynh."
+                controller.last_tick = time.monotonic()
+                blocked = child is not None
+            else:
+                blocked = controller.step(child is None, child[1] if child else 0)
             if blocked and child:
                 if not previously_blocked:
                     writes.settings["usage"] = controller.snapshot()

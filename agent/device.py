@@ -130,8 +130,8 @@ class Device:
                 checked = self.checked(envelope)
                 if checked != self.cached:
                     self.store.put("signed", envelope)
-                    self.cached = checked
                     controller.latest_policy = checked
+                    self.cached = checked
                 controller.online = True
                 self.store.flush(self.send)
             except sqlite3.Error as exc:
@@ -145,29 +145,71 @@ class Device:
             controller.stop.wait(10)
 
 
+def save_pairing(store, server, tokens):
+    if type(tokens.get("child_id")) is not int or not all(
+        isinstance(tokens.get(k), str) and tokens[k]
+        for k in ("device_id", "access_token", "refresh_token")
+    ):
+        raise ValueError("Phản hồi ghép đôi không hợp lệ")
+    with store.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+        saved = dict(
+            db.execute("SELECT key,value FROM settings WHERE key IN ('device','server','signed')")
+        )
+        if "signed" in saved:
+            raise ValueError("Thiết bị đã có luật")
+        if "device" in saved:
+            old = json.loads(saved["device"])
+            if (
+                not old.get("revoked")
+                or json.loads(saved["server"]) != server
+                or old["child_id"] != tokens["child_id"]
+            ):
+                raise ValueError("Chỉ ghép lại đúng máy chủ và hồ sơ trẻ đang chờ")
+        db.executemany(
+            "INSERT OR REPLACE INTO settings VALUES (?,?)",
+            [("server", json.dumps(server)), ("device", json.dumps(tokens))],
+        )
+
+
 def enroll():
+    import ctypes
     import getpass
     import winreg
 
-    server = input("Server (ví dụ http://10.0.2.2:8000): ").strip()
-    store = Store(DATABASE)
-    if store.get("device"):
-        raise SystemExit("Đã có hồ sơ. Giữ nguyên DB để không gửi nhầm dữ liệu giữa các trẻ.")
-    load_pem_public_key(KEY.read_bytes())
-    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
-        guid = winreg.QueryValueEx(key, "MachineGuid")[0]
-    body = {
-        "code": getpass.getpass("Mã ghép: "),
-        "device_name": os.environ["COMPUTERNAME"],
-        "fingerprint": hashlib.sha256(guid.encode()).hexdigest(),
-    }
-    tokens = request(server, "/enroll", body)
-    store.put("server", server)
-    store.put("device", tokens)
-    device = Device(store)
-    envelope = device.send("/policy")
-    device.checked(envelope)
-    store.put("signed", envelope)
+    import win32service
+    import win32serviceutil
+
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        raise SystemExit("Cần quyền quản trị viên")
+    if win32serviceutil.QueryServiceStatus("OpenGuardKids")[1] != win32service.SERVICE_STOPPED:
+        raise SystemExit("Dừng service trước khi ghép đôi")
+    try:
+        store = Store(DATABASE)
+        old = store.get("device")
+        if store.get("signed") or (old and not old.get("revoked")):
+            raise SystemExit("Đã có hồ sơ. Service sẽ tiếp tục tải luật nếu cần.")
+        if old:
+            server = store.get("server")
+            print(
+                f"Chỉ nhập mã cho trẻ {old['child_id']} trên {server}. Mã của trẻ khác cũng có thể bị dùng trên server."
+            )
+        else:
+            server = input("Server (ví dụ http://10.0.2.2:8000): ").strip()
+        if not isinstance(load_pem_public_key(KEY.read_bytes()), Ed25519PublicKey):
+            raise SystemExit("Cần khóa Ed25519")
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
+            guid = winreg.QueryValueEx(key, "MachineGuid")[0]
+        body = {
+            "code": getpass.getpass("Mã ghép: "),
+            "device_name": os.environ["COMPUTERNAME"],
+            "fingerprint": hashlib.sha256(guid.encode()).hexdigest(),
+        }
+        tokens = request(server, "/enroll", body)
+        save_pairing(store, server, tokens)
+        print("Đang chờ luật đã ký. Phiên trẻ bị khóa cho đến khi có luật hợp lệ.")
+    finally:
+        win32serviceutil.StartService("OpenGuardKids")
 
 
 if __name__ == "__main__":
