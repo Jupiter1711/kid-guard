@@ -29,6 +29,8 @@ class Clock:
         return estimate
 
     def detect_change(self, wall, tick):
+        if not self.synced:
+            return False
         drift = abs((wall - self.now(tick)).total_seconds())
         changed = drift > MAX_DRIFT_SECONDS
         report = changed and not self.drifted
