@@ -57,7 +57,7 @@ def test_paused_collection_still_enforces_without_activity_log(tmp_path, monkeyp
     monkeypatch.setattr(controller, "poll_loop", lambda: None)
     monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
     monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
-    service.run(controller, store, Mock(pulse=0))
+    service.run(controller, store, Mock(pulse=0), paused=store.get("paused"))
     disconnect.assert_called_once_with(4)
     assert store.pending() == []
     assert store.summary(controller.day) == {}
@@ -122,7 +122,7 @@ def test_admin_resume_needs_no_child_session_and_preserves_quota(tmp_path, monke
     monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
     monkeypatch.setattr(controller, "poll_loop", lambda: None)
     monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
-    service.run(controller, store, Mock(pulse=0))
+    service.run(controller, store, Mock(pulse=0), paused=store.get("paused"))
     assert not controller.paused.is_set()
     assert not store.get("paused")
     assert not store.get("resume_requested")
@@ -164,6 +164,97 @@ def test_recovery_after_midnight_waits_for_server_day(tmp_path, monkeypatch):
             controller.stop.set()
 
     monkeypatch.setattr(controller.stop, "wait", tick)
-    service.run(controller, store, Mock(pulse=0), agent)
+    service.run(
+        controller,
+        store,
+        Mock(pulse=0),
+        agent,
+        paused=store.get("paused"),
+        saved_time=store.get("trusted_time"),
+    )
     assert controller.day == "2026-12-08"
     assert controller.used == 0
+
+
+def test_startup_waits_for_db_and_disconnects_only_child(tmp_path, monkeypatch):
+    path = tmp_path / "startup.db"
+    store = service.Store(path)
+    store.put("usage", {"used_seconds": 42})
+    store.set_paused(True)
+    monkeypatch.setattr(service, "DATABASE", path)
+    monkeypatch.setattr(service, "load_state", lambda _: {})
+    monkeypatch.setattr(service, "active_child", lambda: (8, 0))
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    monkeypatch.setattr(service, "TOKEN_PATH", Mock())
+    worker = service.KidsService.__new__(service.KidsService)
+    worker.stop = service.threading.Event()
+    with (
+        store.transaction() as db,
+        patch.object(service, "serve") as serve,
+        patch.object(service, "run") as run,
+    ):
+        db.execute("BEGIN EXCLUSIVE")
+
+        def release(_):
+            serve.assert_not_called()
+            db.rollback()
+
+        monkeypatch.setattr(worker.stop, "wait", release)
+        worker.SvcDoRun()
+        disconnect.assert_called_once_with(8)
+        serve.assert_called_once()
+        run.assert_called_once()
+        assert run.call_args.kwargs["paused"] is True
+        assert worker.controller.used == 42
+        assert worker.controller.stop is worker.stop
+
+
+def test_stop_interrupts_startup_wait(tmp_path, monkeypatch):
+    path = tmp_path / "busy.db"
+    monkeypatch.setattr(service, "DATABASE", path)
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    worker = service.KidsService.__new__(service.KidsService)
+    worker.stop = service.threading.Event()
+    monkeypatch.setattr(worker.stop, "wait", lambda _: worker.stop.set())
+    with (
+        service.Store(path).transaction() as db,
+        patch.object(service, "serve") as serve,
+        patch.object(service, "disconnect_child") as disconnect,
+    ):
+        db.execute("BEGIN EXCLUSIVE")
+        worker.SvcDoRun()
+        serve.assert_not_called()
+        disconnect.assert_not_called()
+
+
+def test_first_policy_arrival_waits_until_next_clock_tick(tmp_path, monkeypatch):
+    from queue import SimpleQueue
+    from unittest.mock import PropertyMock
+
+    controller = service.Controller({"used_seconds": 42, "day": "2020-01-01"})
+    device = Mock(inbox=SimpleQueue())
+    type(device).cached = PropertyMock(side_effect=[None, True])
+    monkeypatch.setattr(service, "active_child", lambda: (8, 0))
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    ticks = iter([False, True])
+
+    def tick(_):
+        if next(ticks):
+            controller.stop.set()
+        else:
+            disconnect.assert_called_once_with(8)
+
+    monkeypatch.setattr(controller.stop, "wait", tick)
+    service.run(
+        controller,
+        service.Store(tmp_path / "agent.db"),
+        Mock(pulse=0),
+        device,
+        saved_time="2020-01-01T12:00:00+07:00",
+    )
+    assert controller.day == "2020-01-01"
+    assert int(controller.used) == 42
+    disconnect.assert_called_once_with(8)
