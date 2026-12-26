@@ -2,8 +2,10 @@
 
 import ctypes
 import os
+import sqlite3
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from queue import Empty
@@ -17,13 +19,13 @@ import win32ts
 if __package__:
     from .agent import Controller, load_state
     from .apps import enforce
-    from .cache import Store
+    from .cache import Store, is_busy
     from .device import DATABASE, Device
     from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
 else:
     from apps import enforce
-    from cache import Store
+    from cache import Store, is_busy
     from device import DATABASE, Device
     from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
@@ -110,6 +112,33 @@ def monitor_apps(controller):
                 controller.app_notice = (time.monotonic() + 6, message)
 
 
+class PendingWrites:
+    """Retry local writes on later ticks without blocking session enforcement."""
+
+    def __init__(self, store):
+        self.store = store
+        self.events = deque()
+        self.settings = {}
+
+    def event(self, kind, detail):
+        self.events.append(self.store.make_event(kind, detail))
+
+    def flush(self):
+        try:
+            while self.settings:
+                key = next(iter(self.settings))
+                self.store.put(key, self.settings[key])
+                del self.settings[key]
+            while self.events:
+                self.store.insert_event(self.events[0])
+                self.events.popleft()
+        except sqlite3.Error as exc:
+            reason = "busy" if is_busy(exc) else "write failed"
+            servicemanager.LogErrorMsg(f"Agent SQLite {reason}: {exc}")
+            return False
+        return True
+
+
 def run(controller, store, ipc, device=None):
     poller = threading.Thread(
         target=device.sync if device else controller.poll_loop,
@@ -127,6 +156,7 @@ def run(controller, store, ipc, device=None):
             tzinfo=VIETNAM, hour=23, minute=59, second=59
         )
     clock = Clock(start, time.monotonic())
+    writes = PendingWrites(store)
     previously_blocked = False
     try:
         while not controller.stop.is_set():
@@ -134,31 +164,37 @@ def run(controller, store, ipc, device=None):
             idle = child[1] if child else 0
             commands, confirmed = (), ()
             local = None
-            if device:
+            if device and device.cached:
                 try:
                     when, tick, commands, confirmed = device.inbox.get_nowait()
                 except Empty:
                     commands, confirmed = (), ()
                 else:
                     clock.sync(when, tick)
-                    store.put("trusted_time", clock.anchor.isoformat())
+                    writes.settings["trusted_time"] = clock.anchor.isoformat()
                 now = time.monotonic()
                 local = clock.now(now)
                 if clock.detect_change(datetime.now(VIETNAM), now):
-                    store.event("clock_changed", {"expected": local.isoformat()})
+                    writes.event("clock_changed", {"expected": local.isoformat()})
                 limit = controller.time_policy.idle_limit_seconds
                 device.state = (
                     "locked" if not child else "idle" if limit and idle >= limit else "active"
                 )
-            blocked = controller.step(child is None, idle, local, commands, confirmed)
+            if device and device.cached is None:
+                controller.title = "Chờ luật"
+                controller.notice = "Chờ xác minh luật của phụ huynh."
+                controller.last_tick = time.monotonic()
+                blocked = child is not None
+            else:
+                blocked = controller.step(child is None, idle, local, commands, confirmed)
             if commands or confirmed:
-                store.put("usage", controller.snapshot())
+                writes.settings["usage"] = controller.snapshot()
             if blocked and child:
                 if not previously_blocked:
-                    store.put("usage", controller.snapshot())
+                    writes.settings["usage"] = controller.snapshot()
                 disconnect_child(child[0])
             if blocked and not previously_blocked:
-                store.event("session_blocked", {})
+                writes.event("session_blocked", {})
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
             previously_blocked = blocked
             expires, message = controller.app_notice
@@ -168,14 +204,17 @@ def run(controller, store, ipc, device=None):
                 "online": controller.online,
             }
             if controller.last_tick - controller.last_save >= 5:
-                store.put("usage", controller.snapshot())
+                writes.settings["usage"] = controller.snapshot()
                 controller.last_save = controller.last_tick
                 if local:
-                    store.put("trusted_time", local.isoformat())
+                    writes.settings["trusted_time"] = local.isoformat()
+            writes.flush()
             controller.stop.wait(1)
     finally:
         controller.stop.set()
-        store.put("usage", controller.snapshot())
+        writes.settings["usage"] = controller.snapshot()
+        if not writes.flush():
+            servicemanager.LogErrorMsg("Agent stopped with unsaved data")
         monitor.join(timeout=1)
         poller.join(timeout=6)
 

@@ -115,7 +115,7 @@ class Controller:
         delta = now - self.last_tick
         self.last_tick = now
         latest = self.latest_policy
-        if latest and latest[0].get("version") != self.policy.get("version"):
+        if latest and latest[0] != self.policy:
             self.policy, self.time_policy = latest
             self.warned.clear()
             self.warn_text = ""
