@@ -46,7 +46,7 @@ def enforce(session, rules, still_active):
         return
     owner = os.environ["COMPUTERNAME"].casefold() + "\\be"
     windows = Path(os.environ["SystemRoot"])
-    interpreters = {Path(sys.base_prefix) / name for name in ("python.exe", "pythonw.exe")}
+    python_root = Path(sys.base_prefix).resolve()
     for proc in psutil.process_iter():
         try:
             if (
@@ -60,7 +60,10 @@ def enforce(session, rules, still_active):
                 continue
             if path.is_relative_to(windows) and path.name.casefold() != "notepad.exe":
                 continue
-            if path in interpreters:
+            if path.name.casefold() in ("python.exe", "pythonw.exe") and path.resolve() in (
+                python_root / "python.exe",
+                python_root / "pythonw.exe",
+            ):
                 continue
             label = match(path, rules)
             if label and still_active() and proc.is_running() and proc.exe() == str(path):
