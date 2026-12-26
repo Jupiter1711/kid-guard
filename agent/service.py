@@ -144,7 +144,7 @@ class PendingWrites:
         return True
 
 
-def run(controller, store, ipc, device=None):
+def run(controller, store, ipc, device=None, *, saved_time=None):
     poller = threading.Thread(
         target=device.sync if device else controller.poll_loop,
         args=(controller,) if device else (),
@@ -155,7 +155,6 @@ def run(controller, store, ipc, device=None):
     monitor = threading.Thread(target=monitor_apps, args=(controller, writes), daemon=True)
     monitor.start()
     poller.start()
-    saved_time = store.get("trusted_time")
     start = datetime.fromisoformat(saved_time) if saved_time else datetime.now(VIETNAM)
     if not saved_time and start.date().isoformat() > controller.day:
         start = datetime.fromisoformat(controller.day).replace(
@@ -169,7 +168,8 @@ def run(controller, store, ipc, device=None):
             idle = child[1] if child else 0
             commands, confirmed = (), ()
             local = None
-            if device and device.cached:
+            waiting = device is not None and device.cached is None
+            if device and not waiting:
                 try:
                     when, tick, commands, confirmed = device.inbox.get_nowait()
                 except Empty:
@@ -185,7 +185,7 @@ def run(controller, store, ipc, device=None):
                 device.state = (
                     "locked" if not child else "idle" if limit and idle >= limit else "active"
                 )
-            if device and device.cached is None:
+            if waiting:
                 controller.title = "Chờ luật"
                 controller.notice = "Chờ xác minh luật của phụ huynh."
                 controller.last_tick = time.monotonic()
@@ -235,6 +235,9 @@ class KidsService(win32serviceutil.ServiceFramework):
 
     def __init__(self, args):
         super().__init__(args)
+        self.stop = threading.Event()
+
+    def load_startup_state(self):
         self.store = Store(DATABASE)
         previous = Path(__file__).with_name("service-state.json")
         self.store.migrate(
@@ -245,14 +248,33 @@ class KidsService(win32serviceutil.ServiceFramework):
         if self.device:
             saved["policy"] = self.device.cached[0] if self.device.cached else None
         self.controller = Controller(saved)
+        self.saved_time = self.store.get("trusted_time")
+        self.controller.stop = self.stop
 
     def SvcDoRun(self):
+        warned = False
+        while not self.stop.is_set():
+            try:
+                self.load_startup_state()
+                break
+            except sqlite3.Error as exc:
+                if not is_busy(exc):
+                    raise
+                if not warned:
+                    servicemanager.LogErrorMsg(f"Waiting for Agent SQLite: {exc}")
+                    warned = True
+                child = active_child()
+                if child:
+                    disconnect_child(child[0])
+                self.stop.wait(1)
+        if self.stop.is_set():
+            return
         with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
-            run(self.controller, self.store, ipc, self.device)
+            run(self.controller, self.store, ipc, self.device, saved_time=self.saved_time)
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
-        self.controller.stop.set()
+        self.stop.set()
 
     SvcShutdown = SvcStop
 
