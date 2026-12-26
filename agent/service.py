@@ -88,7 +88,7 @@ def disconnect_child(session):
         servicemanager.LogErrorMsg(f"Không ngắt được phiên {session}: {exc.winerror}")
 
 
-def monitor_apps(controller):
+def monitor_apps(controller, writes):
     while not controller.stop.wait(1):
         child = active_child()
         policy = controller.policy
@@ -105,6 +105,7 @@ def monitor_apps(controller):
                 )
 
             for message in enforce(child[0], apps.get("rules"), current):
+                writes.blocks.append((controller.day, message))
                 controller.app_notice = (time.monotonic() + 6, message)
 
 
@@ -114,6 +115,7 @@ class PendingWrites:
     def __init__(self, store):
         self.store = store
         self.events = deque()
+        self.blocks = deque()
         self.settings = {}
 
     def event(self, kind, detail):
@@ -128,6 +130,9 @@ class PendingWrites:
             while self.events:
                 self.store.insert_event(self.events[0])
                 self.events.popleft()
+            for _ in range(min(50, len(self.blocks))):
+                self.store.record_block(*self.blocks[0])
+                self.blocks.popleft()
         except sqlite3.Error as exc:
             reason = "busy" if is_busy(exc) else "write failed"
             servicemanager.LogErrorMsg(f"Agent SQLite {reason}: {exc}")
@@ -141,11 +146,11 @@ def run(controller, store, ipc, device=None):
         args=(controller,) if device else (),
         daemon=True,
     )
+    writes = PendingWrites(store)
     controller.app_notice = (0, "")
-    monitor = threading.Thread(target=monitor_apps, args=(controller,), daemon=True)
+    monitor = threading.Thread(target=monitor_apps, args=(controller, writes), daemon=True)
     monitor.start()
     poller.start()
-    writes = PendingWrites(store)
     previously_blocked = False
     try:
         while not controller.stop.is_set():
@@ -162,12 +167,17 @@ def run(controller, store, ipc, device=None):
                     writes.settings["usage"] = controller.snapshot()
                 disconnect_child(child[0])
             if blocked and not previously_blocked:
+                writes.blocks.append((controller.day, controller.title))
                 writes.event("session_blocked", {})
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
             previously_blocked = blocked
             expires, message = controller.app_notice
             ipc.status = {
                 "title": controller.title,
+                "day": controller.day,
+                "used_seconds": int(controller.used),
+                "paired": bool(device and not device.tokens.get("revoked")),
+                "collecting": True,
                 "notice": message if time.monotonic() < expires else controller.notice,
                 "online": controller.online,
             }

@@ -18,7 +18,7 @@ def test_headless_stop_saves_quota(tmp_path, monkeypatch):
     controller = service.Controller({"used_seconds": 35})
     monkeypatch.setattr(service, "active_child", lambda: None)
     monkeypatch.setattr(controller, "poll_loop", lambda: None)
-    monkeypatch.setattr(service, "monitor_apps", lambda _: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
     monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
     store = service.Store(path)
     service.run(controller, store, Mock())
@@ -68,6 +68,7 @@ def test_locked_db_does_not_interrupt_enforcement(tmp_path, monkeypatch):
         service.run(controller, store, Mock(pulse=0))
     assert disconnect.call_count == 2
     assert len(store.pending()) == 1
+    assert sum(store.summary(controller.day).values()) == 1
     assert store.get("usage")["locked_once"]
 
 

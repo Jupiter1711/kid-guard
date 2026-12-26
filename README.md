@@ -92,3 +92,5 @@ Khi server có API v1, dừng service, chép khóa công khai `server_pub.pem` �
 Đường dẫn dự kiến `POST /api/v1/events/batch` nhận `events` và trả `accepted_ids`. Server cần chống trùng theo thiết bị và `event_id`. Khi thiếu xác nhận, Agent giữ sự kiện để thử lại.
 
 Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.
+
+Hai mục minh bạch trong menu khay hiển thị thời gian đã dùng, trạng thái quota, số lần bị chặn theo nhãn và giải thích dữ liệu lưu/gửi. Có thể xem khi mất mạng. Không lưu danh sách ứng dụng được phép đã mở.
