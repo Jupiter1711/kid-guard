@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import sqlite3
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,6 +13,13 @@ PORT = 18741
 
 
 class Handler(BaseHTTPRequestHandler):
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except sqlite3.Error:
+            self.close_connection = True
+            self.send_error(503)
+
     def log_message(self, *args):
         pass
 
