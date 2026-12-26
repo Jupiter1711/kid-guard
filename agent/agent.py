@@ -8,8 +8,10 @@ from datetime import datetime
 from pathlib import Path
 
 if __package__:
+    from .heartbeat import apply_commands
     from .time_policy import VIETNAM, TimePolicy
 else:
+    from heartbeat import apply_commands
     from time_policy import VIETNAM, TimePolicy
 
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
@@ -87,6 +89,7 @@ class Controller:
             self.time_policy = TimePolicy.from_policy(self.policy)
         self.day = saved.get("day", datetime.now(VIETNAM).date().isoformat())
         self.latest_policy = None
+        self.commands = saved.get("commands", {})
         self.used = float(saved.get("used_seconds", 0))
         self.online = None
         self.warned = set()
@@ -107,7 +110,7 @@ class Controller:
                 self.online = False
             self.stop.wait(POLL_SECONDS)
 
-    def step(self, locked, idle):
+    def step(self, locked, idle, local=None, commands=(), confirmed=()):
         now = time.monotonic()
         delta = now - self.last_tick
         self.last_tick = now
@@ -116,9 +119,10 @@ class Controller:
             self.policy, self.time_policy = latest
             self.warned.clear()
             self.warn_text = ""
-        local = datetime.now(VIETNAM)
+        local = local or datetime.now(VIETNAM)
         today = local.date().isoformat()
-        if today != self.day:
+        if today > self.day:
+            self.commands["bonus"] = 0
             self.day, self.used = today, 0.0
             midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
             delta = min(delta, (local - midnight).total_seconds())
@@ -126,11 +130,19 @@ class Controller:
             self.warn_text = ""
             self.over_since = None
             self.locked_once = False
+        if commands or confirmed:
+            apply_commands(self.commands, commands, confirmed)
         idle_limit = self.time_policy.idle_limit_seconds
         if not locked and delta < 5 and (idle_limit == 0 or idle < idle_limit):
             self.used += delta
-        minutes, remaining, reason = self.time_policy.evaluate(local, self.used)
+        minutes, remaining, reason = self.time_policy.evaluate(
+            local, self.used, self.commands.get("bonus", 0)
+        )
         disconnect = False
+        if self.commands.get("remote_lock"):
+            self.title, self.color = "Tạm khóa", RED
+            self.notice = "Phụ huynh đã tạm khóa máy."
+            return not locked
         if reason == "outside_schedule":
             self.title, self.color = "Ngoài lịch", RED
             self.notice = "Khung nửa giờ này chưa được phép dùng máy."
@@ -147,6 +159,7 @@ class Controller:
 
     def snapshot(self):
         return {
+            "commands": self.commands,
             "day": self.day,
             "used_seconds": self.used,
             "policy": self.policy,

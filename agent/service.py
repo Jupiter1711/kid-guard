@@ -6,7 +6,9 @@ import sqlite3
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
+from queue import Empty
 
 import pywintypes
 import servicemanager
@@ -19,11 +21,13 @@ if __package__:
     from .apps import enforce
     from .cache import Store, is_busy
     from .device import DATABASE, Device
+    from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
 else:
     from apps import enforce
     from cache import Store, is_busy
     from device import DATABASE, Device
+    from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
 
     from agent import Controller, load_state
@@ -135,7 +139,7 @@ class PendingWrites:
         return True
 
 
-def run(controller, store, ipc, device=None):
+def run(controller, store, ipc, device=None, *, saved_time=None):
     poller = threading.Thread(
         target=device.sync if device else controller.poll_loop,
         args=(controller,) if device else (),
@@ -145,18 +149,46 @@ def run(controller, store, ipc, device=None):
     monitor = threading.Thread(target=monitor_apps, args=(controller,), daemon=True)
     monitor.start()
     poller.start()
+    start = datetime.fromisoformat(saved_time) if saved_time else datetime.now(VIETNAM)
+    if not saved_time and start.date().isoformat() > controller.day:
+        start = datetime.fromisoformat(controller.day).replace(
+            tzinfo=VIETNAM, hour=23, minute=59, second=59
+        )
+    clock = Clock(start, time.monotonic())
     writes = PendingWrites(store)
     previously_blocked = False
     try:
         while not controller.stop.is_set():
             child = active_child()
-            if device and device.cached is None:
+            idle = child[1] if child else 0
+            commands, confirmed = (), ()
+            local = None
+            waiting = device is not None and device.cached is None
+            if device and not waiting:
+                try:
+                    when, tick, commands, confirmed = device.inbox.get_nowait()
+                except Empty:
+                    commands, confirmed = (), ()
+                else:
+                    clock.sync(when, tick)
+                    writes.settings["trusted_time"] = clock.anchor.isoformat()
+                now = time.monotonic()
+                local = clock.now(now)
+                if clock.detect_change(datetime.now(VIETNAM), now):
+                    writes.event("clock_changed", {"expected": local.isoformat()})
+                limit = controller.time_policy.idle_limit_seconds
+                device.state = (
+                    "locked" if not child else "idle" if limit and idle >= limit else "active"
+                )
+            if waiting:
                 controller.title = "Chờ luật"
                 controller.notice = "Chờ xác minh luật của phụ huynh."
                 controller.last_tick = time.monotonic()
                 blocked = child is not None
             else:
-                blocked = controller.step(child is None, child[1] if child else 0)
+                blocked = controller.step(child is None, idle, local, commands, confirmed)
+            if commands or confirmed:
+                writes.settings["usage"] = controller.snapshot()
             if blocked and child:
                 if not previously_blocked:
                     writes.settings["usage"] = controller.snapshot()
@@ -174,6 +206,8 @@ def run(controller, store, ipc, device=None):
             if controller.last_tick - controller.last_save >= 5:
                 writes.settings["usage"] = controller.snapshot()
                 controller.last_save = controller.last_tick
+                if local:
+                    writes.settings["trusted_time"] = local.isoformat()
             writes.flush()
             controller.stop.wait(1)
     finally:
@@ -204,6 +238,7 @@ class KidsService(win32serviceutil.ServiceFramework):
         if self.device:
             saved["policy"] = self.device.cached[0] if self.device.cached else None
         self.controller = Controller(saved)
+        self.saved_time = self.store.get("trusted_time")
         self.controller.stop = self.stop
 
     def SvcDoRun(self):
@@ -225,7 +260,7 @@ class KidsService(win32serviceutil.ServiceFramework):
         if self.stop.is_set():
             return
         with serve(TOKEN_PATH.read_text(encoding="ascii")) as ipc:
-            run(self.controller, self.store, ipc, self.device)
+            run(self.controller, self.store, ipc, self.device, saved_time=self.saved_time)
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
