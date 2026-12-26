@@ -42,7 +42,7 @@ def test_protected_paths(tmp_path, monkeypatch, relative):
     path = tmp_path / relative
     monkeypatch.setenv("COMPUTERNAME", "vm")
     monkeypatch.setenv("SystemRoot", str(tmp_path / "Windows"))
-    monkeypatch.setattr(apps.sys, "base_prefix", str(tmp_path / "Python"))
+    monkeypatch.setattr(apps.sys, "base_prefix", str(tmp_path / "alias" / ".." / "Python"))
     proc = Mock(pid=321)
     proc.exe.return_value = str(path)
     proc.username.return_value = r"VM\be"
