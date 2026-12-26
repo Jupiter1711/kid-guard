@@ -10,3 +10,4 @@ venv/
 .pytest_cache/
 .ruff_cache/
 agent/*state.json
+agent/tray.token
