@@ -68,6 +68,7 @@ def test_locked_db_does_not_interrupt_enforcement(tmp_path, monkeypatch):
         service.run(controller, store, Mock(pulse=0))
     assert disconnect.call_count == 2
     assert len(store.pending()) == 1
+    assert sum(store.summary(controller.day).values()) == 1
     assert store.get("usage")["locked_once"]
 
 
