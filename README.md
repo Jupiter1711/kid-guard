@@ -79,4 +79,4 @@ Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` 
 
 Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Trong phiên `be`, đặt shortcut chạy `pythonw.exe "%ProgramFiles%\OpenGuardKids\tray.py"` trong `shell:startup` và mở shortcut. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
 
-Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules` và hiện lý do qua khay. Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer và Python được bảo vệ.
+Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules` và hiện lý do qua khay. Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
