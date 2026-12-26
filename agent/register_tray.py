@@ -14,7 +14,37 @@ TASK_RUNLEVEL_LUA = 0
 TASK_INSTANCES_STOP_EXISTING = 3
 
 
+def tray_python():
+    import winreg
+
+    key = rf"SOFTWARE\Python\PythonCore\{sys.winver}\InstallPath"
+    try:
+        root = Path(winreg.QueryValue(winreg.HKEY_LOCAL_MACHINE, key)).resolve(strict=True)
+        interpreter = (root / "pythonw.exe").resolve(strict=True)
+    except FileNotFoundError:
+        raise SystemExit("Không tìm thấy Python cài cho mọi người dùng.") from None
+    if (
+        sys.prefix != sys.base_prefix
+        or Path(sys.executable).resolve(strict=True) != root / "python.exe"
+        or interpreter != root / "pythonw.exe"
+    ):
+        raise SystemExit("Hãy dùng Python cài cho mọi người dùng để đăng ký khay.")
+    try:
+        service = winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\OpenGuardKids"
+        )
+    except FileNotFoundError:
+        # install-service.cmd registers the tray before installing the service.
+        return interpreter
+    with service:
+        image = winreg.QueryValueEx(service, "ImagePath")[0]
+    if Path(os.path.expandvars(image.strip('"'))).resolve(strict=True).parent != root:
+        raise SystemExit("Python không khớp với bản đang chạy service.")
+    return interpreter
+
+
 def register():
+    interpreter = tray_python()
     scheduler = win32com.client.Dispatch("Schedule.Service")
     scheduler.Connect()
     task = scheduler.NewTask(0)
@@ -28,7 +58,7 @@ def register():
     task.Settings.MultipleInstances = TASK_INSTANCES_STOP_EXISTING
     task.Triggers.Create(TASK_TRIGGER_LOGON).UserId = user
     action = task.Actions.Create(TASK_ACTION_EXEC)
-    action.Path = str(Path(sys.executable).with_name("pythonw.exe"))
+    action.Path = str(interpreter)
     action.Arguments = f'"{Path(__file__).with_name("tray.py").resolve()}"'
     scheduler.GetFolder("\\").RegisterTaskDefinition(
         "OpenGuardKidsTray", task, TASK_CREATE_OR_UPDATE, user, "", TASK_LOGON_INTERACTIVE_TOKEN

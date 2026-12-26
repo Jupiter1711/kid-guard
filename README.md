@@ -62,7 +62,7 @@ Làm bằng tài khoản `phuhuynh` (admin):
 
 ### Chạy service trên Windows 10/11 trong VM
 
-Dùng Python 3.11 cài cho mọi người dùng. Trong CMD quản trị, cài pywin32 và chép mã đã duyệt vào thư mục chỉ quản trị viên được sửa. Không chạy service từ thư mục chia sẻ hoặc thư mục trẻ có quyền ghi.
+Dùng Python 3.11 cài cho mọi người dùng. Chạy trình cài và đăng ký khay bằng cùng bản Python toàn máy, ngoài môi trường ảo. Trong CMD quản trị, cài pywin32 và chép mã đã duyệt vào thư mục chỉ quản trị viên được sửa. Không chạy service từ thư mục chia sẻ hoặc thư mục trẻ có quyền ghi.
 
 ```bat
 python -m pip install -r C:\ogk\agent\requirements.txt
@@ -108,4 +108,4 @@ cd /d "%ProgramFiles%\OpenGuardKids"
 python recovery.py
 ```
 
-Lệnh yêu cầu bật lại giám sát và gửi lại heartbeat, không tự cấp phút hay gỡ khóa chờ luật. Nếu chưa có phiên trẻ, khay sẽ mở khi trẻ đăng nhập. Khi nâng cấp cài đặt cũ, chạy lại `python register_tray.py` bằng quyền quản trị từ thư mục cài để thay thế khay bị treo khi tác vụ chạy lại.
+Nếu SQLite vẫn bận sau 4 lần thử, chạy lại lệnh khi cơ sở dữ liệu hết bận. Lệnh yêu cầu bật lại giám sát và gửi lại heartbeat, không tự cấp phút hay gỡ khóa chờ luật. Nếu chưa có phiên trẻ, khay sẽ mở khi trẻ đăng nhập. Khi nâng cấp cài đặt cũ, chạy lại `python register_tray.py` bằng quyền quản trị từ thư mục cài để thay thế khay bị treo khi tác vụ chạy lại.

@@ -44,6 +44,7 @@ def test_task_replaces_unresponsive_instance(monkeypatch):
     with patch.dict(sys.modules, {"win32com": win32, "win32com.client": win32.client}):
         from agent import register_tray
 
+        monkeypatch.setattr(register_tray, "tray_python", lambda: "pythonw.exe")
         register_tray.register()
     assert scheduler.NewTask.return_value.Settings.MultipleInstances == 3
 
@@ -59,3 +60,68 @@ def test_child_cannot_request_resume(monkeypatch):
     monkeypatch.setattr(ctypes, "windll", win, raising=False)
     with pytest.raises(PermissionError):
         request_resume()
+
+
+@pytest.mark.parametrize("release", [True, False])
+def test_admin_recovery_retries_locked_store(tmp_path, monkeypatch, release):
+    import ctypes
+    import time
+    from unittest.mock import Mock
+
+    from agent import device, recovery
+    from agent.cache import Store
+
+    path = tmp_path / "locked.db"
+    store = Store(path)
+    store.set_paused(True)
+    monkeypatch.setattr(device, "DATABASE", path)
+    win = Mock()
+    win.shell32.IsUserAnAdmin.return_value = 1
+    monkeypatch.setattr(ctypes, "windll", win, raising=False)
+    with store.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+        monkeypatch.setattr(time, "sleep", lambda _: db.rollback() if release else None)
+        if release:
+            assert recovery.request_resume()
+        else:
+            with pytest.raises(TimeoutError):
+                recovery.request_resume()
+    assert store.get("resume_requested", False) is release
+    assert store.get("paused")
+
+
+@pytest.mark.parametrize("setup", ["install", "upgrade", "other_service", "venv", "missing"])
+def test_tray_requires_machine_python(tmp_path, monkeypatch, setup):
+    import sys
+    from unittest.mock import MagicMock, Mock, patch
+
+    win = Mock()
+    registry = MagicMock()
+    registry.QueryValue.return_value = str(tmp_path)
+    if setup == "missing":
+        registry.QueryValue.side_effect = FileNotFoundError
+    if setup == "install":
+        registry.OpenKey.side_effect = FileNotFoundError
+    host = tmp_path / "pythonservice.exe"
+    if setup == "other_service":
+        host = tmp_path / "other" / host.name
+        host.parent.mkdir()
+    host.touch()
+    registry.QueryValueEx.return_value = (f'"{host}"', 1)
+    for name in ("python.exe", "pythonw.exe"):
+        (tmp_path / name).touch()
+    with patch.dict(
+        sys.modules, {"win32com": win, "win32com.client": win.client, "winreg": registry}
+    ):
+        from agent import register_tray
+
+        monkeypatch.setattr(sys, "winver", "3.11", raising=False)
+        monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
+        monkeypatch.setattr(
+            sys, "prefix", str(tmp_path / "venv") if setup == "venv" else sys.base_prefix
+        )
+        if setup in ("install", "upgrade"):
+            assert register_tray.tray_python() == (tmp_path / "pythonw.exe").resolve()
+        else:
+            with pytest.raises(SystemExit):
+                register_tray.register()

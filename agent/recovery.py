@@ -42,22 +42,37 @@ class TrayWatch:
 
 def request_resume():
     import ctypes
+    import sqlite3
+    import time
 
     if not ctypes.windll.shell32.IsUserAnAdmin():
         raise PermissionError("Cần quyền quản trị viên")
     if __package__:
-        from .cache import Store
+        from .cache import Store, is_busy
         from .device import DATABASE
     else:
-        from cache import Store
+        from cache import Store, is_busy
         from device import DATABASE
     if not DATABASE.is_file():
         raise FileNotFoundError("Chưa có cơ sở dữ liệu Agent")
-    return Store(DATABASE).request_resume()
+    attempts = 4
+    for attempt in range(1, attempts + 1):
+        try:
+            return Store(DATABASE).request_resume()
+        except sqlite3.Error as exc:
+            if not is_busy(exc):
+                raise
+            if attempt == attempts:
+                raise TimeoutError("SQLite đang bận. Vui lòng chạy lại lệnh khôi phục.") from exc
+            time.sleep(0.25)
 
 
 if __name__ == "__main__":
-    if request_resume():
+    try:
+        requested = request_resume()
+    except TimeoutError as exc:
+        raise SystemExit(str(exc)) from None
+    if requested:
         print("Đã yêu cầu service bật lại giám sát và đồng bộ.")
     else:
         print("Giám sát không ở trạng thái tạm dừng.")
