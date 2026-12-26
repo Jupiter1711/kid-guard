@@ -3,6 +3,7 @@
 import ctypes
 import hashlib
 import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -45,6 +46,7 @@ def enforce(session, rules, still_active):
         return
     owner = os.environ["COMPUTERNAME"].casefold() + "\\be"
     windows = Path(os.environ["SystemRoot"])
+    interpreters = {Path(sys.base_prefix) / name for name in ("python.exe", "pythonw.exe")}
     for proc in psutil.process_iter():
         try:
             if (
@@ -58,7 +60,7 @@ def enforce(session, rules, still_active):
                 continue
             if path.is_relative_to(windows) and path.name.casefold() != "notepad.exe":
                 continue
-            if path.name.casefold() in {"python.exe", "pythonw.exe", "explorer.exe"}:
+            if path in interpreters:
                 continue
             label = match(path, rules)
             if label and still_active() and proc.is_running() and proc.exe() == str(path):

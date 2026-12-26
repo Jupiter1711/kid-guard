@@ -61,3 +61,44 @@ def test_paused_collection_still_enforces_without_activity_log(tmp_path, monkeyp
     disconnect.assert_called_once_with(4)
     assert store.pending() == []
     assert store.summary(controller.day) == {}
+
+
+def test_locked_db_does_not_interrupt_enforcement(tmp_path, monkeypatch):
+    store = service.Store(tmp_path / "test.db")
+    controller = service.Controller(
+        {"used_seconds": 180, "policy": {"quota_minutes": 3}, "locked_once": True}
+    )
+    monkeypatch.setattr(service, "active_child", lambda: (7, 0))
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    monkeypatch.setattr(controller, "poll_loop", lambda: None)
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    with store.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+
+        def release(_):
+            if db.in_transaction:
+                db.rollback()
+            else:
+                controller.stop.set()
+
+        monkeypatch.setattr(controller.stop, "wait", release)
+        service.run(controller, store, Mock(pulse=0))
+    assert disconnect.call_count == 2
+    assert len(store.pending()) == 1
+    assert sum(store.summary(controller.day).values()) == 1
+    assert store.get("usage")["locked_once"]
+
+
+def test_pending_session_never_uses_demo_quota(tmp_path, monkeypatch):
+    store = service.Store(tmp_path / "agent.db")
+    controller = service.Controller({})
+    agent = Mock(cached=None)
+    monkeypatch.setattr(service, "active_child", lambda: (4, 0))
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
+    service.run(controller, store, Mock(pulse=0), agent)
+    disconnect.assert_called_once_with(4)
+    assert controller.used == 0

@@ -30,3 +30,12 @@ def test_duplicate_command_across_restart():
     apply_commands(restored, [command])
     assert restored["bonus"] == 30
     assert restored["acks"] == ["cmd_7"]
+
+
+def test_clock_requires_sync_after_power_off():
+    start = datetime(2026, 12, 7, 1, tzinfo=VIETNAM)
+    clock = Clock(start, 0)
+    assert not clock.detect_change(start + timedelta(seconds=121), 0)
+    clock.sync(start, 0)
+    for seconds in (119, 120, 121):
+        assert clock.detect_change(start + timedelta(seconds=seconds), 0) == (seconds > 120)
