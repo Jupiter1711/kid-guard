@@ -90,7 +90,7 @@ def disconnect_child(session):
         servicemanager.LogErrorMsg(f"Không ngắt được phiên {session}: {exc.winerror}")
 
 
-def monitor_apps(controller):
+def monitor_apps(controller, store):
     while not controller.stop.wait(1):
         child = active_child()
         policy = controller.policy
@@ -107,6 +107,7 @@ def monitor_apps(controller):
                 )
 
             for message in enforce(child[0], apps.get("rules"), current):
+                store.record_block(controller.day, message)
                 controller.app_notice = (time.monotonic() + 6, message)
 
 
@@ -117,7 +118,7 @@ def run(controller, store, ipc, device=None):
         daemon=True,
     )
     controller.app_notice = (0, "")
-    monitor = threading.Thread(target=monitor_apps, args=(controller,), daemon=True)
+    monitor = threading.Thread(target=monitor_apps, args=(controller, store), daemon=True)
     monitor.start()
     poller.start()
     saved_time = store.get("trusted_time")
@@ -158,12 +159,17 @@ def run(controller, store, ipc, device=None):
                     store.put("usage", controller.snapshot())
                 disconnect_child(child[0])
             if blocked and not previously_blocked:
+                store.record_block(controller.day, controller.title)
                 store.event("session_blocked", {})
                 servicemanager.LogInfoMsg("OpenGuard Kids: " + controller.notice)
             previously_blocked = blocked
             expires, message = controller.app_notice
             ipc.status = {
                 "title": controller.title,
+                "day": controller.day,
+                "used_seconds": int(controller.used),
+                "paired": bool(device and not device.tokens.get("revoked")),
+                "collecting": True,
                 "notice": message if time.monotonic() < expires else controller.notice,
                 "online": controller.online,
             }
@@ -198,7 +204,7 @@ class KidsService(win32serviceutil.ServiceFramework):
         self.controller = Controller(saved)
 
     def SvcDoRun(self):
-        with serve(TOKEN_PATH.read_text(encoding="ascii")) as ipc:
+        with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
             run(self.controller, self.store, ipc, self.device)
 
     def SvcStop(self):

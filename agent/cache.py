@@ -4,7 +4,7 @@ import json
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 class Store:
@@ -14,6 +14,8 @@ class Store:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS blocks(day TEXT,label TEXT,total INTEGER,PRIMARY KEY(day,label));
+                CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,body TEXT NOT NULL,state TEXT DEFAULT 'pending',message TEXT DEFAULT '');
             """)
 
     @contextmanager
@@ -63,4 +65,75 @@ class Store:
             db.executemany(
                 "DELETE FROM events WHERE id=?",
                 [(e["event_id"],) for e in batch if e["event_id"] in accepted],
+            )
+
+    def submit(self, item):
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise ValueError("Thiếu mã yêu cầu")
+        key = str(UUID(item["id"]))
+        reason = item.get("reason")
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 300:
+            raise ValueError("Lý do cần từ 1 đến 300 ký tự")
+        kind = item.get("kind")
+        minutes = item.get("minutes")
+        if kind == "extra_time":
+            if type(minutes) is not int or not 1 <= minutes <= 240:
+                raise ValueError("Số phút không hợp lệ")
+        elif kind != "false_block" or minutes is not None:
+            raise ValueError("Loại yêu cầu không hợp lệ")
+        body = {"id": key, "kind": kind, "minutes": minutes, "reason": reason.strip()}
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if (
+                db.execute("SELECT COUNT(*) FROM requests WHERE state='pending'").fetchone()[0]
+                >= 20
+            ):
+                raise ValueError("Đã đầy hàng đợi")
+            db.execute(
+                "INSERT OR IGNORE INTO requests(id,body) VALUES (?,?)", (key, json.dumps(body))
+            )
+
+    def requests(self):
+        with self.transaction() as db:
+            return [
+                dict(json.loads(body), state=state, message=message)
+                for body, state, message in db.execute(
+                    "SELECT body,state,message FROM requests ORDER BY rowid DESC LIMIT 20"
+                )
+            ]
+
+    def sync_requests(self, send):
+        with self.transaction() as db:
+            items = [
+                json.loads(row[0])
+                for row in db.execute("SELECT body FROM requests WHERE state='pending'")
+            ]
+        if not items:
+            return
+        result = send("/child-requests/sync", {"requests": items})
+        sent = {item["id"] for item in items}
+        with self.transaction() as db:
+            for reply in result["responses"]:
+                if reply["id"] in sent and reply["state"] in ("approved", "rejected"):
+                    db.execute(
+                        "UPDATE requests SET state=?,message=? WHERE id=? AND state='pending'",
+                        (reply["state"], str(reply.get("message", ""))[:300], reply["id"]),
+                    )
+
+    def record_block(self, day, label):
+        with self.transaction() as db:
+            db.execute(
+                """INSERT INTO blocks VALUES (?,?,1)
+                       ON CONFLICT(day,label) DO UPDATE SET total=total+1""",
+                (day, label),
+            )
+            db.execute("DELETE FROM blocks WHERE day < date(?, '-1 day')", (day,))
+
+    def summary(self, day):
+        with self.transaction() as db:
+            return dict(
+                db.execute(
+                    "SELECT label,total FROM blocks WHERE day=? ORDER BY total DESC LIMIT 20",
+                    (day,),
+                )
             )
