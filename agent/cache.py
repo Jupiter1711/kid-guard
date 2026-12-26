@@ -20,7 +20,7 @@ class Store:
 
     @contextmanager
     def transaction(self):
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(sqlite3.connect(self.path, timeout=0.25)) as db, db:
             yield db
 
     def migrate(self, saved):
@@ -37,14 +37,22 @@ class Store:
             db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
 
     def event(self, kind, detail):
-        event = {
+        self.insert_event(self.make_event(kind, detail))
+
+    @staticmethod
+    def make_event(kind, detail):
+        return {
             "event_id": str(uuid4()),
             "kind": kind,
             "occurred_at": datetime.now(UTC).isoformat(),
             "detail": detail,
         }
+
+    def insert_event(self, event):
         with self.transaction() as db:
-            db.execute("INSERT INTO events VALUES (?,?)", (event["event_id"], json.dumps(event)))
+            db.execute(
+                "INSERT OR IGNORE INTO events VALUES (?,?)", (event["event_id"], json.dumps(event))
+            )
 
     def pending(self):
         with self.transaction() as db:
@@ -137,3 +145,8 @@ class Store:
                     (day,),
                 )
             )
+
+
+def is_busy(error):
+    code = getattr(error, "sqlite_errorcode", 0)
+    return code & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
