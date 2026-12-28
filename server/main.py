@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from server import legacy, web, web_manage
+from server import legacy, web, web_manage, ws
 from server.api_v1 import ApiError, api_error_handler, router, validation_error_handler
 from server.db import init_db
 from server.pages import PageExit, page_exit_handler
@@ -17,6 +17,7 @@ async def lifespan(_app):
 
 app = FastAPI(title="OpenGuard Kids Server", lifespan=lifespan)
 app.include_router(router)
+app.include_router(ws.router)
 app.include_router(web.router)
 app.include_router(web_manage.router)
 app.add_exception_handler(ApiError, api_error_handler)

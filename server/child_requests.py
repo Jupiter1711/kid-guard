@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from server import crypto, events, heartbeat
 from server.clock import day_start_utc, vn_day
 from server.models import AuditLog, Child, ChildRequest, Device, utcnow
+from server.realtime import hub
 
 SYNC_MAX = 20
 PAGE_SIZE = 50
@@ -216,5 +217,7 @@ def decide(
         )
     )
     db.commit()
+    if extra_time:
+        hub.notify(device.id)
     db.refresh(row)
     return row

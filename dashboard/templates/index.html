@@ -64,6 +64,12 @@
           <button type="submit" class="small danger quiet">Gỡ</button>
         </form>
       </div>
+      <form method="post" action="/devices/{{ d.device.id }}/commands" class="actions">
+        {{ csrf() }}
+        <button type="submit" class="small danger" name="type" value="lock_now">Khóa ngay</button>
+        <button type="submit" class="small quiet" name="type" value="unlock">Mở khóa</button>
+        <button type="submit" class="small quiet" name="type" value="add_minutes">Thêm 15 phút</button>
+      </form>
     </div>
     {% else %}
     <p class="muted">Chưa ghép máy nào.</p>

@@ -2,6 +2,7 @@
 
 Agent gửi trạng thái → server ghi lại, trả giờ server, policy_version mới nhất và các lệnh
 chưa được xác nhận. Lệnh được gửi lại ở mỗi heartbeat cho tới khi agent báo đã làm (ack).
+WebSocket (mục 4d) đẩy đúng nội dung này ngay khi có lệnh mới.
 """
 
 from datetime import datetime, timedelta
@@ -14,6 +15,7 @@ from server.clock import iso_utc, to_naive_utc
 from server.crud import latest_policy
 from server.devices import HEARTBEAT_SEC
 from server.models import AuditLog, Command, Device, DeviceStatus, utcnow
+from server.realtime import hub
 
 COMMAND_TTL = timedelta(hours=24)  # lệnh quá 24 giờ chưa làm thì bỏ, tránh "khóa ngay" từ hôm qua
 OVERRIDE_TYPES = {"unlock", "add_minutes"}
@@ -31,6 +33,33 @@ def _parse_command_ids(ids: list[str]) -> list[int]:
         if prefix == "cmd" and num.isdigit():
             out.append(int(num))
     return out
+
+
+def pending_payload(db: Session, device: Device, now: datetime) -> dict:
+    """Phần chung của phản hồi heartbeat và tin WebSocket."""
+    pending = db.scalars(
+        select(Command)
+        .where(
+            Command.device_id == device.id,
+            Command.acked_at.is_(None),
+            Command.created_at > now - COMMAND_TTL,
+        )
+        .order_by(Command.id)
+    ).all()
+    policy = latest_policy(db, device.child_id)
+    return {
+        "server_time": iso_utc(now),
+        "policy_version": policy.version if policy else 0,
+        "commands": [
+            {
+                "id": command_id(c),
+                "type": c.type,
+                "value": c.value,
+                "created_at": iso_utc(c.created_at),
+            }
+            for c in pending
+        ],
+    }
 
 
 def process_heartbeat(
@@ -67,32 +96,9 @@ def process_heartbeat(
             .values(acked_at=now)
         )
 
-    pending = db.scalars(
-        select(Command)
-        .where(
-            Command.device_id == device.id,
-            Command.acked_at.is_(None),
-            Command.created_at > now - COMMAND_TTL,
-        )
-        .order_by(Command.id)
-    ).all()
-    policy = latest_policy(db, device.child_id)
+    payload = pending_payload(db, device, now)
     db.commit()
-
-    return {
-        "server_time": iso_utc(now),
-        "policy_version": policy.version if policy else 0,
-        "commands": [
-            {
-                "id": command_id(c),
-                "type": c.type,
-                "value": c.value,
-                "created_at": iso_utc(c.created_at),
-            }
-            for c in pending
-        ],
-        "next_heartbeat_sec": HEARTBEAT_SEC,
-    }
+    return {**payload, "next_heartbeat_sec": HEARTBEAT_SEC}
 
 
 def add_command(
@@ -121,4 +127,5 @@ def enqueue_command(
 ) -> Command:
     cmd = add_command(db, device, cmd_type, value, parent_id, ip)
     db.commit()
+    hub.notify(device.id)
     return cmd

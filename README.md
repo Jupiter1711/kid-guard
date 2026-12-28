@@ -34,6 +34,8 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 
 Lời nhắn của trẻ và phụ huynh được mã hóa AES-GCM. Trên Windows, server tự tạo khóa và cất bằng DPAPI (`server\data\data_key.dpapi`, chỉ tài khoản Windows đó mở được). Trên Linux hoặc khi chuyển máy, đặt biến môi trường `OGK_DATA_KEY` là 32 byte ngẫu nhiên dạng base64.
 
+Server chỉ chạy **1 tiến trình** (không thêm `--workers`), vì danh sách kết nối WebSocket nằm trong bộ nhớ.
+
 - Dashboard phụ huynh: http://127.0.0.1:8000
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy

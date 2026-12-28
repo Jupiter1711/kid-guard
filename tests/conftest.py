@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from server import api_v1, auth, crypto, legacy, web
-from server.db import get_db, init_db, make_engine
+from server.db import get_db, get_session_factory, init_db, make_engine
 from server.main import app
 from server.models import Child, Parent
 
@@ -48,6 +48,7 @@ def client(db_session_factory, tmp_path, monkeypatch):
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     monkeypatch.setattr(legacy, "DATA_FILE", tmp_path / "policy.json")
     # Argon2id tham số nhẹ cho test chạy nhanh; code thật dùng tham số mặc định
     monkeypatch.setattr(auth, "ph", PasswordHasher(time_cost=1, memory_cost=1024, parallelism=1))

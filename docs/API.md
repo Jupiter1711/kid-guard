@@ -258,7 +258,7 @@ Trả `200`:
 - Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua).
 - Không có policy nào cho trẻ thì `policy_version` = 0.
 - Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `422 invalid_request`.
-- Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây; heartbeat vẫn là đường dự phòng.
+- Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây (mục 4d); heartbeat vẫn là đường dự phòng.
 
 ### `POST /api/v1/devices/{device_id}/commands` — phụ huynh gửi lệnh (cần đăng nhập)
 
@@ -444,6 +444,43 @@ Trả `200`: `{"request_id": "req_31", "state": "approved"}`.
 
 ---
 
+## 4d. WebSocket lệnh khẩn (dưới 5 giây)
+
+### `WS /api/v1/ws` (Bearer)
+
+Agent mở kết nối sau khi ghép đôi và giữ suốt. Token gửi trong header `Authorization: Bearer <access_token>` lúc bắt tay, **không** để trên URL vì URL bị ghi vào log.
+
+Server chỉ gửi một loại tin, **cùng dạng với phản hồi heartbeat** (bỏ `next_heartbeat_sec`), nên agent dùng lại đúng hàm xử lý heartbeat:
+```json
+{
+  "server_time": "2026-12-28T12:40:00Z",
+  "policy_version": 7,
+  "commands": [
+    {"id": "cmd_14", "type": "lock_now", "value": null, "created_at": "2026-12-28T12:40:00Z"}
+  ]
+}
+```
+
+- **Server gửi khi:** vừa kết nối (các lệnh còn chờ), phụ huynh gửi lệnh hoặc duyệt thêm giờ, phụ huynh lưu luật mới (`commands` rỗng, `policy_version` tăng).
+- **Agent nhận tin thì:** làm các lệnh có `id` chưa làm → gửi heartbeat **ngay** để ack bằng `acked_commands` → gọi `GET /api/v1/policy` nếu `policy_version` khác.
+- Agent không gửi gì qua WebSocket. Ack chỉ đi một đường là heartbeat.
+- **Dự phòng:** lệnh luôn nằm trong hàng đợi trước khi đẩy. WebSocket đứt thì lệnh vẫn tới ở heartbeat kế tiếp (tối đa 60 giây). Nhận hai lần cũng không sao vì agent nhớ `id` đã làm.
+- **Mỗi thiết bị một kết nối.** Kết nối mới thay kết nối cũ.
+
+| Mã đóng | `reason` | Agent làm gì |
+| --- | --- | --- |
+| `4401` | `token_expired` | Gọi `/token/refresh` rồi nối lại |
+| `4401` | `invalid_token \| revoked` | Ngừng nối lại, xử lý như mục 3.3 |
+| `4409` | `replaced` | Không nối lại (đã có kết nối mới hơn) |
+| Khác | | Nối lại sau 1, 2, 4… tối đa 30 giây |
+
+- Token chỉ kiểm lúc bắt tay, nên access token hết hạn hay được đổi thì kết nối đang mở vẫn dùng tiếp. Phụ huynh gỡ thiết bị thì server đóng ngay bằng `4401 revoked`.
+- Danh sách kết nối giữ trong bộ nhớ → server chạy **1 tiến trình** (`--workers 1`), giống rate limit hiện nay.
+- Agent cần thêm một thư viện WebSocket (server dùng `websockets`).
+- **Đo cho M4:** `acked_at - created_at` của từng lệnh, tối thiểu 30 mẫu, trên máy ảo có agent thật.
+
+---
+
 ## 4g. Việc cần chốt và cần sửa ở agent
 
 **Khác với bản dự kiến trong README nhánh `feature/tray-recovery`:**
@@ -463,6 +500,7 @@ Trả `200`: `{"request_id": "req_31", "state": "approved"}`.
 **Cần cả nhóm chốt:**
 
 1. **Ghi ứng dụng được phép đã mở?** README của agent chọn không lưu, nhưng đề bắt buộc có top 10 ứng dụng. Đề xuất: ghi `app_start` / `app_stop` như bảng 4b, đồng thời sửa màn hình "Ứng dụng này ghi nhận gì về em" và PRIVACY.md cho khớp.
+2. **Tray hỏng thì có dừng heartbeat không?** Hiện D7 dừng cả heartbeat, nên `lock_now`, `unlock`, `add_minutes` không tới được máy, mà tray chạy bằng quyền của trẻ nên trẻ tự tắt được. Đề xuất: chỉ dừng gửi sự kiện hoạt động; heartbeat và WebSocket vẫn chạy, `used_sec_today` gửi số đang có.
 
 ---
 
@@ -496,3 +534,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 07/12 — đăng nhập phụ huynh F5 (mục 2b): bỏ chế độ tạm `OGK_DEV_PARENT_EMAIL`, thêm cookie phiên, CSRF, `GET /api/v1/me` (Thắng).
 - 28/12 — sự kiện theo lô (4b) chạy thật, việc agent cần sửa ở mục 4g (Thắng).
 - 28/12 — yêu cầu của trẻ (4c) chạy thật (Thắng).
+- 28/12 — WebSocket lệnh khẩn (4d) chạy thật (Thắng).
