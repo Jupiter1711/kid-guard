@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "_report.html" as parts %}
+{% block title %}Báo cáo của {{ child.name }} · OpenGuard Kids{% endblock %}
+{% block body %}
+  <a class="back" href="/">← Trang chính</a>
+  <h1>Báo cáo của {{ child.name }}</h1>
+  <p class="muted">Con xem được đúng những số liệu này. <a href="/children/{{ child.id }}/preview">Xem trang của con</a></p>
+
+  <section class="card">
+    <h3>Hôm nay</h3>
+    Đã dùng <b>{{ report.today.used | duration }}</b> / {{ (report.today.quota + report.today.bonus) | duration }}
+    {% if report.today.bonus %}<span class="muted">(gồm {{ report.today.bonus | duration }} cho thêm)</span>{% endif %}
+    <div class="meter"><span style="width: {{ report.today.percent }}%"></span></div>
+  </section>
+
+  {{ parts.body(report, "/children/" ~ child.id ~ "/report", ranges, "con") }}
+{% endblock %}

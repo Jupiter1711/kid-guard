@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "_report.html" as parts %}
+{% block title %}Hôm nay em đã dùng gì · OpenGuard Kids{% endblock %}
+{% block style %}
+    body { font-size: 17px; }
+    .hero { display: flex; align-items: center; gap: 20px; background: var(--brand-soft); border-radius: 16px; padding: 20px; margin-top: 16px; }
+    .dial { flex: none; width: 132px; height: 132px; border-radius: 50%; display: grid; place-items: center; background: radial-gradient(var(--brand-soft) 62%, transparent 63%), conic-gradient(var(--series) var(--used), #c4e2d2 0); }
+    .dial span { font-size: 48px; }
+    .hero b { font-size: 24px; display: block; line-height: 1.3; }
+    @media (max-width: 480px) { .hero { flex-direction: column; text-align: center; } }
+{% endblock %}
+{% block body %}
+  {% if preview %}<a class="back" href="/children/{{ child.id }}/report">← Báo cáo của bố mẹ</a>
+  <p class="muted">Đây là trang con nhìn thấy.</p>{% endif %}
+  <h1>Hôm nay em đã dùng gì?</h1>
+  <p class="muted">Chào {{ child.name }}! Bố mẹ cũng thấy đúng những số liệu này.</p>
+  <div class="hero">
+    <div class="dial" style="--used: {{ report.today.percent }}%" aria-hidden="true"><span>{{ "🌙" if not report.today.left else "🎈" if report.today.percent < 80 else "⏰" }}</span></div>
+    <div>
+      {% if report.today.left %}<b>Em còn {{ report.today.left | duration }}</b>{% else %}<b>Hôm nay em đã dùng hết giờ</b>{% endif %}
+      Em đã dùng {{ report.today.used | duration }}.
+      {% if report.today.bonus %}Bố mẹ đã cho thêm {{ report.today.bonus | duration }}.{% endif %}
+    </div>
+  </div>
+
+  {{ parts.body(report, child_base, ranges, "em") }}
+
+  <section class="card">
+    <h3>📖 Bố mẹ đã đổi luật gì?</h3>
+    <a href="{{ '/children/' ~ child.id ~ '/audit' if preview else child_base ~ '/audit' }}">Xem nhật ký thay đổi luật</a>
+  </section>
+  <section class="card">
+    <h3>🔒 Ứng dụng này không ghi gì?</h3>
+    Không đọc tin nhắn, không chụp màn hình, không ghi phím em gõ, không lưu địa chỉ đầy đủ của trang web.
+  </section>
+{% endblock %}

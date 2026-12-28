@@ -360,6 +360,7 @@ Mỗi phần tử của `rejected` có dạng `{"event_id": "...", "reason": "ba
 - **Một sự kiện sai không làm hỏng cả lô.** `reason` ∈ `bad_type | bad_subject | bad_ts | bad_duration | bad_value | too_old`. `bad_ts`: sai định dạng, thiếu múi giờ hoặc ở tương lai quá 5 phút. `too_old`: quá 90 ngày.
 - Agent xóa khỏi hàng đợi **cả** id trong `accepted_ids` **lẫn** `rejected`. Id không có trong cả hai thì giữ lại để gửi sau.
 - Lỗi cả lô (agent giữ nguyên hàng đợi): `401` (như mục 3), `422 invalid_request` (quá 100 sự kiện, hoặc `event_id` thiếu / không phải UUID), `429 rate_limited` (quá 120 lần / 10 phút / thiết bị).
+- Tổng thời gian mỗi ngày trên báo cáo lấy từ `used_sec_today` của heartbeat, không cộng từ `app_stop`.
 
 ---
 
@@ -481,6 +482,19 @@ Server chỉ gửi một loại tin, **cùng dạng với phản hồi heartbeat
 
 ---
 
+## 4e. Trang cho trẻ xem (NT5)
+
+### `POST /api/v1/child-view` (Bearer)
+
+Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
+
+- Khi trẻ bấm "Hôm nay em đã dùng gì", tray nhờ service gọi API này rồi mở trình duyệt ở `<địa chỉ server><path>`.
+- Mã dùng **1 lần, hạn 60 giây**. Server đổi mã lấy cookie `ogk_child` (`HttpOnly`, `SameSite=Lax`, chỉ cho `/child`, hạn 30 phút) và chuyển hướng ngay.
+- Vai trò `child-view` chỉ đọc: `/child` (cùng số liệu với báo cáo của phụ huynh) và `/child/audit` (nhật ký đổi luật, ẩn email và IP).
+- Lỗi: `401` (như mục 3), `429 rate_limited` (quá 20 lần / 10 phút / thiết bị).
+
+---
+
 ## 4g. Việc cần chốt và cần sửa ở agent
 
 **Khác với bản dự kiến trong README nhánh `feature/tray-recovery`:**
@@ -535,3 +549,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 28/12 — sự kiện theo lô (4b) chạy thật, việc agent cần sửa ở mục 4g (Thắng).
 - 28/12 — yêu cầu của trẻ (4c) chạy thật (Thắng).
 - 28/12 — WebSocket lệnh khẩn (4d) chạy thật (Thắng).
+- 28/12 — trang cho trẻ xem (4e) chạy thật (Thắng).

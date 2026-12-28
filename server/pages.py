@@ -20,6 +20,21 @@ templates = Jinja2Templates(directory=str(ROOT / "dashboard" / "templates"))
 STATES = {"active": "đang dùng", "idle": "đang nghỉ tay", "locked": "đang khóa"}
 
 
+def duration_text(seconds: int) -> str:
+    hours, minutes = divmod(round(seconds / 60), 60)
+    if not hours:
+        return f"{minutes} phút"
+    return f"{hours} giờ {minutes} phút" if minutes else f"{hours} giờ"
+
+
+def short_duration(seconds: int) -> str:
+    """Nhãn trên đầu cột biểu đồ, đủ ngắn cho màn hình điện thoại: 1g25, 45p."""
+    hours, minutes = divmod(round(seconds / 60), 60)
+    return f"{hours}g{minutes:02d}" if hours else f"{minutes}p"
+
+
+templates.env.filters["duration"] = duration_text
+templates.env.filters["short_duration"] = short_duration
 templates.env.filters["vn_time"] = lambda dt: f"{to_vn(dt):%H:%M %d/%m}"
 templates.env.filters["state_text"] = lambda state: STATES.get(state, state)
 

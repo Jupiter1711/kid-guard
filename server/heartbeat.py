@@ -11,10 +11,10 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from server import events
-from server.clock import iso_utc, to_naive_utc
+from server.clock import iso_utc, to_naive_utc, vn_day
 from server.crud import latest_policy
 from server.devices import HEARTBEAT_SEC
-from server.models import AuditLog, Command, Device, DeviceStatus, utcnow
+from server.models import AuditLog, Command, DailyUsage, Device, DeviceStatus, utcnow
 from server.realtime import hub
 
 COMMAND_TTL = timedelta(hours=24)  # lệnh quá 24 giờ chưa làm thì bỏ, tránh "khóa ngay" từ hôm qua
@@ -82,6 +82,12 @@ def process_heartbeat(
     status.clock_skew_sec = int((to_naive_utc(agent_time) - now).total_seconds())
     status.updated_at = now
     db.add(status)
+
+    usage = db.get(DailyUsage, (device.id, vn_day(now))) or DailyUsage(
+        device_id=device.id, day=vn_day(now), child_id=device.child_id
+    )
+    usage.used_sec = used_sec_today
+    db.add(usage)
 
     # Chỉ ack được lệnh của CHÍNH thiết bị này (không đụng được lệnh của máy khác)
     ack_ids = _parse_command_ids(acked_commands)

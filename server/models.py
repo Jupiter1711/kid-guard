@@ -6,7 +6,7 @@ Quy ước:
 """
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -210,6 +210,19 @@ class DeviceSecurityLog(Base):
     value: Mapped[int | None]
 
 
+class DailyUsage(Base):
+    """Thời gian dùng mỗi ngày (giờ VN), lấy từ used_sec_today của heartbeat."""
+
+    __tablename__ = "daily_usage"
+
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    used_sec: Mapped[int]
+
+
 class ChildRequest(Base):
     """Trẻ xin thêm giờ hoặc báo chặn nhầm (NT3). Lời nhắn hai phía mã hóa AES-GCM."""
 
@@ -229,3 +242,14 @@ class ChildRequest(Base):
     message_enc: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     decided_at: Mapped[datetime | None]
+
+
+class ChildViewToken(Base):
+    """Vai trò child-view: mã mở trang (code, dùng 1 lần) và phiên xem chỉ đọc (session)."""
+
+    __tablename__ = "child_view_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(8))
+    expires_at: Mapped[datetime]

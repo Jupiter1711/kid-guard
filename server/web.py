@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
-from server import auth, child_requests, devices, legacy
+from server import auth, child_requests, devices, legacy, reports
 from server.clock import to_vn
 from server.crud import (
     get_child_of_parent,
@@ -141,7 +141,14 @@ def render_dashboard(request: Request, db: Session, session: WebSession, **extra
         devs = []
         for d in list_devices(db, parent.id, child_id=child.id):
             devs.append({"device": d, "status": db.get(DeviceStatus, d.id)})
-        children.append({"child": child, "policy": policy, "devices": devs})
+        children.append(
+            {
+                "child": child,
+                "policy": policy,
+                "devices": devs,
+                "today": reports.today_summary(db, child.id),
+            }
+        )
     ctx = {
         "parent": parent,
         "csrf_token": session.csrf_token,
