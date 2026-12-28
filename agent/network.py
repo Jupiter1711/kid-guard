@@ -7,7 +7,13 @@ def adapters_disabled(adapters):
         item.ConfigManagerErrorCode
         for item in adapters
         if item.PhysicalAdapter
-        and item.AdapterTypeID in (0, 9)
+        and (
+            item.AdapterTypeID in (0, 9)
+            or (
+                item.AdapterTypeID is None
+                and (item.PNPDeviceID or "").upper().startswith(("PCI\\", "USB\\"))
+            )
+        )
         and not (item.PNPDeviceID or "").upper().startswith("BTH")
     ]
     return bool(physical) and all(code == 22 for code in physical)

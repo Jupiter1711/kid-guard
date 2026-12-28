@@ -378,3 +378,17 @@ def test_seven_days_offline_warns_but_preserves_cached_limits(monkeypatch):
     assert restored.step(False, 0)
     restored.connected()
     assert not restored.offline_warning()
+
+
+def test_disabled_physical_pci_adapter_with_missing_type():
+    from agent.network import adapters_disabled
+
+    card = Mock(
+        PhysicalAdapter=True,
+        AdapterTypeID=None,
+        PNPDeviceID=r"PCI\VEN_8086",
+        ConfigManagerErrorCode=22,
+    )
+    assert adapters_disabled([card])
+    card.PNPDeviceID = r"BTH\MS_BTHPAN"
+    assert not adapters_disabled([card])
