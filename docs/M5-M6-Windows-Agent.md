@@ -24,6 +24,22 @@ SCM được cấu hình chờ 5, 15, rồi 60 giây cho các lần lỗi liên 
 
 Khi dùng server demo chưa ghép, IPC online dựa vào `GET /policy` mỗi 10 giây. Ca này không chứng minh server nhận sự kiện hoặc xử lý lệnh. Với API v1, kiểm tra thêm hàng đợi, xác nhận từng `event_id` và đối chiếu không tạo bản ghi trùng sau khi kết nối lại.
 
+### Kết quả M5 ngày 28/12/2026
+
+Windows 11 build 26200.8037, VirtualBox NAT, service và tray, server demo chưa ghép, quota 90 phút. Hai vòng đo trước khi sửa idle đều trở lại online.
+
+| Ca | Vòng 1, idle 300 giây | Vòng 2, idle 0 giây | Quota đã dùng vòng 2 (giây) |
+|---|---:|---:|---:|
+| Nối lại mạng | 10,67 s | 6,59 s | 14 → 110 |
+| Bật lại server | 7,86 s | 5,83 s | 110 → 165 |
+| Dừng đột ngột service | 6,58 s | 16,34 s | 165 → 194 |
+
+PID service đổi từ 5152 sang 5528 rồi 8016. Vòng 2 cho thấy quota không về 0 sau sự cố. Chênh lệch quota bao gồm thời gian thao tác trước khi bắt đầu đo phục hồi. Phép đo không xác nhận bảo toàn từng giây.
+
+Vòng 1 ghi 0 giây ở cả ba ca. WTS trả LastInputTime bằng 0 dù GetLastInputInfo trong phiên trẻ báo mới thao tác cách đó 0,234 giây. Agent cũ dùng giờ đăng nhập thay thế nên dừng đếm nhầm.
+
+Sau sửa, đặt ngưỡng 6 giây và đọc `/today` mỗi 2 giây. Khi WTS vẫn trả 0, số giây đã dùng tăng từ 550 lên 556, giữ ở 556 qua bốn mẫu liên tiếp rồi tăng lên 557 và 559 sau khi nhấn Shift. Đã trả luật demo về ngưỡng 300 giây.
+
 ### Phân biệt mất mạng với vô hiệu hóa thiết bị
 
 N = 7 ngày bao phủ một tuần lịch. Agent cảnh báo khi không liên lạc được trong khoảng này và vẫn dùng luật gần nhất. Tắt card mạng trong Device Manager khác với rút cáp. Nếu tất cả card Ethernet/Wi-Fi vật lý báo mã 22, Agent ngắt phiên trẻ ở vòng kiểm tra kế tiếp. WMI không chỉ ra người đã tắt card. Không thử vô hiệu hóa card khi thiếu cách đăng nhập quản trị để phục hồi. Cảnh báo dùng monotonic trong phiên chạy và ước tính thời gian máy đã tắt từ đồng hồ hệ thống, không dùng ước tính đó để cấp lại quota.

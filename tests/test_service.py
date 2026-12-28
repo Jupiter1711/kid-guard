@@ -463,3 +463,23 @@ def test_sleep_across_midnight_keeps_usage_on_its_original_day(tmp_path, monkeyp
     first, second = [e for e in writes.events if e["kind"] == "app_stop"]
     assert first["occurred_at"] == (start + timedelta(seconds=3)).isoformat()
     assert [first["detail"]["duration_sec"], second["detail"]["duration_sec"]] == [3, 2]
+
+
+def test_console_without_wts_input_does_not_use_logon_as_last_input(monkeypatch):
+    info = service.SessionInfo(
+        level=1, session=1, state=0, flags=1, user="be", domain="PC", logon=1, current=10**12
+    )
+
+    def query(_, session, kind, buf, size):
+        buf._obj.value = ctypes.addressof(info)
+        size._obj.value = ctypes.sizeof(info)
+        return True
+
+    api = Mock(WTSQuerySessionInformationW=query)
+    monkeypatch.setattr(ctypes, "windll", Mock(wtsapi32=api), raising=False)
+    monkeypatch.setattr(
+        service, "win32ts", Mock(WTSActive=0, WTSGetActiveConsoleSessionId=lambda: 1)
+    )
+    monkeypatch.setenv("COMPUTERNAME", "PC")
+    assert service.active_child() == (1, None)
+    api.WTSFreeMemory.assert_called_once()
