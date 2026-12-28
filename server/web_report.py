@@ -3,10 +3,11 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Cookie, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from server import audit_view, child_view, reports
-from server.models import Child
+from server import audit_view, child_view, report_csv, reports
+from server.clock import vn_day
+from server.models import Child, utcnow
 from server.pages import DB, OwnChild, PageExit, Reader, templates
 
 router = APIRouter()
@@ -43,6 +44,18 @@ def parent_report(
     notice: str = "",
 ):
     return _report(request, db, child, range, csrf_token=session.csrf_token, notice=notice)
+
+
+@router.get("/children/{child_id}/report.csv")
+def weekly_report_csv(db: DB, child: OwnChild):
+    today = vn_day(utcnow())
+    content = report_csv.weekly(child.name, reports.build(db, child.id, "7d", today), today)
+    filename = f"bao-cao-tuan-{child.id}-{today:%Y-%m-%d}.csv"
+    return Response(
+        content,
+        media_type="text/csv; charset=utf-16",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/children/{child_id}/audit")
