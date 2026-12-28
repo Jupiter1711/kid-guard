@@ -1,0 +1,112 @@
+"""Đổi audit_log thành câu dễ đọc. Phụ huynh và trẻ xem cùng nội dung (NT5)."""
+
+import json
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from server.models import AuditLog, Parent
+from server.policy_form import CATEGORIES, DAYS, day_ranges
+
+PAGE_SIZE = 20
+
+TITLES = {
+    "policy.update": "Đổi luật",
+    "command.lock_now": "Khóa máy ngay",
+    "command.unlock": "Mở khóa máy",
+    "command.add_minutes": "Cho thêm giờ",
+    "request.approve": "Đồng ý yêu cầu của con",
+    "request.reject": "Từ chối yêu cầu của con",
+    "pairing_code.create": "Tạo mã ghép máy",
+    "device.enroll": "Ghép máy mới",
+    "device.revoke": "Gỡ máy",
+}
+TIME_FIELDS = {
+    "quota_weekday_min": ("Hạn mức ngày thường", "phút"),
+    "quota_weekend_min": ("Hạn mức cuối tuần", "phút"),
+    "grace_sec": ("Thời gian lưu bài trước khi khóa", "giây"),
+    "idle_limit_sec": ("Ngừng đếm khi không thao tác", "giây"),
+}
+
+
+def _list_change(label: str, old: list[str], new: list[str]) -> list[str]:
+    lines = []
+    added = [x for x in new if x not in old]
+    removed = [x for x in old if x not in new]
+    if added:
+        lines.append(f"{label}: thêm {', '.join(added)}")
+    if removed:
+        lines.append(f"{label}: bỏ {', '.join(removed)}")
+    return lines
+
+
+def _app_names(body: dict) -> list[str]:
+    return [
+        rule["label"] if rule["label"] == rule["name"] else f"{rule['label']} ({rule['name']})"
+        for rule in body["apps"]["rules"]
+    ]
+
+
+def policy_changes(old: dict | None, new: dict) -> list[str]:
+    if old is None:
+        return ["Tạo luật đầu tiên"]
+    lines = []
+    for field, (label, unit) in TIME_FIELDS.items():
+        before, after = old["time"][field], new["time"][field]
+        if before != after:
+            lines.append(f"{label}: {before} → {after} {unit}")
+    for day, before, after in zip(
+        DAYS, old["time"]["schedule"], new["time"]["schedule"], strict=True
+    ):
+        if before != after:
+            lines.append(f"Lịch {day}: {day_ranges(before)} → {day_ranges(after)}")
+    lines += _list_change("Ứng dụng bị chặn", _app_names(old), _app_names(new))
+    old_web, new_web = old["web"], new["web"]
+    lines += _list_change(
+        "Nhóm trang web bị chặn",
+        [CATEGORIES.get(c, c) for c in old_web["blocked_categories"]],
+        [CATEGORIES.get(c, c) for c in new_web["blocked_categories"]],
+    )
+    lines += _list_change(
+        "Trang web bị chặn", old_web["blocked_domains"], new_web["blocked_domains"]
+    )
+    lines += _list_change(
+        "Trang web luôn cho phép", old_web["allowed_domains"], new_web["allowed_domains"]
+    )
+    if old_web["safesearch"] != new_web["safesearch"]:
+        lines.append(f"Tìm kiếm an toàn: {'bật' if new_web['safesearch'] else 'tắt'}")
+    return lines or ["Cập nhật chi tiết khác"]
+
+
+def _details(row: AuditLog) -> list[str]:
+    if row.action == "policy.update":
+        old = json.loads(row.old_value) if row.old_value else None
+        return policy_changes(old, json.loads(row.new_value))
+    _, found, minutes = (row.new_value or "").partition("value=")
+    return [f"Thêm {minutes} phút"] if found and minutes.isdigit() else []
+
+
+def page(db: Session, child_id: int, number: int) -> dict:
+    total = db.scalar(select(func.count()).where(AuditLog.child_id == child_id))
+    pages = max(1, -(-total // PAGE_SIZE))
+    number = min(max(1, number), pages)
+    rows = db.execute(
+        select(AuditLog, Parent.email)
+        .outerjoin(Parent, Parent.id == AuditLog.parent_id)
+        .where(AuditLog.child_id == child_id)
+        .order_by(AuditLog.id.desc())
+        .limit(PAGE_SIZE)
+        .offset((number - 1) * PAGE_SIZE)
+    )
+    entries = [
+        {
+            "ts": row.ts,
+            "title": TITLES.get(row.action, row.action),
+            "details": _details(row),
+            "by_parent": row.parent_id is not None,
+            "email": email,
+            "ip": row.ip,
+        }
+        for row, email in rows
+    ]
+    return {"entries": entries, "number": number, "pages": pages}

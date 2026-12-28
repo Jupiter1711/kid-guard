@@ -59,6 +59,7 @@ def client(db_session_factory, tmp_path, monkeypatch):
         api_v1.refresh_limiter,
         api_v1.events_limiter,
         api_v1.requests_limiter,
+        api_v1.child_view_limiter,
         web.login_limiter,
         web.register_limiter,
     ):

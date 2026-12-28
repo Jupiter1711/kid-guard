@@ -11,7 +11,7 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy.orm import Session
 
-from server import auth, child_requests, devices, events, heartbeat, signing
+from server import auth, child_requests, child_view, devices, events, heartbeat, signing
 from server.clock import iso_utc
 from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
 from server.db import get_db
@@ -26,6 +26,7 @@ refresh_limiter = RateLimiter(max_hits=30, window_sec=600)
 # Đồng bộ của agent, tính theo thiết bị: bình thường khoảng 60 lần / 10 phút
 events_limiter = RateLimiter(max_hits=120, window_sec=600)
 requests_limiter = RateLimiter(max_hits=120, window_sec=600)
+child_view_limiter = RateLimiter(max_hits=20, window_sec=600)
 
 
 class ApiError(Exception):
@@ -347,3 +348,17 @@ def decide_child_request(
     except ValueError as e:
         raise ApiError(422, "invalid_request", str(e)) from None
     return {"request_id": request_id, "state": row.state}
+
+
+# ---------- Trang trẻ xem (phía agent) ----------
+
+
+@router.post("/child-view", status_code=201)
+def create_child_view(db: DB, device: CurrentDevice):
+    if not child_view_limiter.hit(device.id):
+        raise ApiError(429, "rate_limited", "Mở trang quá nhiều lần, thử lại sau")
+    code = child_view.create_code(db, device)
+    return {
+        "path": f"{child_view.PATH}/open?code={code}",
+        "expires_in": int(child_view.CODE_TTL.total_seconds()),
+    }
