@@ -24,6 +24,7 @@ if __package__:
     from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
     from .recovery import TrayWatch
+    from .session_idle import SessionIdle
 else:
     from apps import enforce
     from cache import Store, is_busy
@@ -31,6 +32,7 @@ else:
     from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
     from recovery import TrayWatch
+    from session_idle import SessionIdle
 
     from agent import Controller, load_state
 
@@ -78,7 +80,7 @@ def active_child():
             or info.domain.casefold() != os.environ["COMPUTERNAME"].casefold()
         ):
             return None
-        idle = max(0, info.current - (info.last_input or info.logon)) / 10_000_000
+        idle = max(0, info.current - info.last_input) / 10_000_000 if info.last_input else None
         return session, idle
     finally:
         api.WTSFreeMemory(buf)
@@ -135,7 +137,12 @@ def monitor_apps(controller, writes, device):
             if controller.policy is not policy and not controller.paused.is_set():
                 continue
             idle_limit = controller.time_policy.idle_limit_seconds
-            if running is not None and (not current() or (idle_limit and child[1] >= idle_limit)):
+            idle = (
+                child[1] >= idle_limit
+                if child[1] is not None
+                else controller.idle_session == child[0]
+            )
+            if running is not None and (not current() or (idle_limit and idle)):
                 running = set()
         if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
             started.clear()
@@ -219,6 +226,8 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
     )
     writes = PendingWrites(store)
     controller.app_notice = (0, "")
+    session_idle = SessionIdle()
+    controller.idle_session = None
     monitor = threading.Thread(target=monitor_apps, args=(controller, writes, device), daemon=True)
     monitor.start()
     poller.start()
@@ -250,7 +259,13 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
                 writes.pause_change = watch.paused
             if restart:
                 threading.Thread(target=restart_tray, daemon=True).start()
-            idle = child[1] if child else 0
+            limit = controller.time_policy.idle_limit_seconds
+            try:
+                idle = session_idle.read(child, limit, time.monotonic())
+            except (OSError, pywintypes.error) as exc:
+                servicemanager.LogErrorMsg(f"Cannot measure session idle: {exc}")
+                idle = 0
+            controller.idle_session = child[0] if child and limit and idle >= limit else None
             commands, confirmed = (), ()
             local = None
             waiting = device is not None and device.cached is None
@@ -268,7 +283,6 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
                 wall = datetime.now(VIETNAM)
                 if not watch.paused and clock.detect_change(wall, now):
                     writes.event("clock_changed", {"value": int((wall - local).total_seconds())})
-                limit = controller.time_policy.idle_limit_seconds
                 device.state = (
                     "locked" if not child else "idle" if limit and idle >= limit else "active"
                 )

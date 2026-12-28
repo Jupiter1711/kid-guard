@@ -9,10 +9,12 @@ from pathlib import Path
 
 if __package__:
     from .heartbeat import apply_commands
+    from .session_idle import idle_seconds
     from .time_policy import VIETNAM, TimePolicy
     from .transport import connection
 else:
     from heartbeat import apply_commands
+    from session_idle import idle_seconds
     from time_policy import VIETNAM, TimePolicy
     from transport import connection
 
@@ -26,21 +28,8 @@ ORANGE = "#b26a00"
 RED = "#b3261e"
 
 user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
-kernel32.GetTickCount.restype = ctypes.c_uint
 user32.OpenInputDesktop.restype = ctypes.c_void_p
 user32.CloseDesktop.argtypes = [ctypes.c_void_p]
-
-
-class LASTINPUTINFO(ctypes.Structure):
-    _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
-
-
-def idle_seconds():
-    info = LASTINPUTINFO()
-    info.cbSize = ctypes.sizeof(info)
-    user32.GetLastInputInfo(ctypes.byref(info))
-    return ((kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
 
 
 def is_locked():
