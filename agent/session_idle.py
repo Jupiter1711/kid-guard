@@ -8,6 +8,7 @@ from pathlib import Path
 
 # Distinguish a measurement from Python startup errors and NT status codes.
 SAMPLE = 0x10000000
+TICK_MASK = 0xFFFFFFFF
 
 
 def idle_seconds():
@@ -17,8 +18,9 @@ def idle_seconds():
     info = LastInput(ctypes.sizeof(LastInput))
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
         return 0
-    elapsed = ctypes.c_int32(ctypes.windll.kernel32.GetTickCount() - info.tick)
-    return max(0, elapsed.value) / 1000
+    elapsed = (ctypes.windll.kernel32.GetTickCount() - info.tick) & TICK_MASK
+    # A last-input tick up to one second ahead looks like almost a full wrap.
+    return 0 if elapsed > TICK_MASK - 1000 else elapsed / 1000
 
 
 if __name__ == "__main__":
@@ -56,7 +58,7 @@ def probe(session):
             win32process.TerminateProcess(process, 1)
             raise TimeoutError("Idle probe timed out")
         code = win32process.GetExitCodeProcess(process)
-        if not SAMPLE <= code < SAMPLE + 2**31 // 1000 + 1:
+        if not SAMPLE <= code <= SAMPLE + TICK_MASK // 1000:
             raise OSError(f"Idle probe failed: {code}")
         return code - SAMPLE
     finally:
@@ -80,5 +82,5 @@ class SessionIdle:
             self.check_at = now + 10
             self.seconds = probe(child[0])
             # Before the threshold, further input can only postpone idle.
-            self.check_at = now + max(2, limit - self.seconds)
+            self.check_at = now + max(1, limit - self.seconds)
         return self.seconds

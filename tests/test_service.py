@@ -105,7 +105,11 @@ def test_pending_session_never_uses_demo_quota(tmp_path, monkeypatch):
 
 
 def test_admin_resume_needs_no_child_session_and_preserves_quota(tmp_path, monkeypatch):
-    from agent import device, recovery
+    from importlib import import_module
+
+    from agent import recovery
+
+    device = import_module("agent.device")
 
     path = tmp_path / "agent.db"
     store = service.Store(path)

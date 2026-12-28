@@ -38,10 +38,42 @@ def test_probe_failure_counts_usage_until_retry(monkeypatch):
     assert idle.read((1, None), 6, 11) == 11
 
 
-@pytest.mark.parametrize("tick,now,seconds", [(0xFFFFFFF0, 16, 0.032), (17, 16, 0)])
+@pytest.mark.parametrize(
+    "tick,now,seconds",
+    [
+        (0xFFFFFFF0, 16, 0.032),
+        (17, 16, 0),
+        (500_000_000, 3_000_000_000, 2_500_000),
+        (0, 2**31, 2147483.648),
+    ],
+)
 def test_console_tick_wrap_and_future_input(monkeypatch, tick, now, seconds):
     api = Mock()
     api.user32.GetLastInputInfo.side_effect = lambda ptr: setattr(ptr._obj, "tick", tick) or 1
     api.kernel32.GetTickCount.return_value = now
     monkeypatch.setattr(ctypes, "windll", api, raising=False)
     assert session_idle.idle_seconds() == seconds
+
+
+def test_recheck_on_next_tick_at_idle_boundary(monkeypatch):
+    monkeypatch.setattr(session_idle, "probe", Mock(side_effect=[5, 6, 0]))
+    idle = session_idle.SessionIdle()
+    assert [idle.read((1, None), 6, t) for t in range(3)] == [5, 6, 0]
+
+
+def test_probe_accepts_long_idle_exit_code(monkeypatch):
+    import sys
+
+    process = Mock()
+    win = Mock()
+    win.CreateProcessAsUser.return_value = process, Mock(), 1, 2
+    win.GetExitCodeProcess.return_value = session_idle.SAMPLE + 2_500_000
+    monkeypatch.setitem(sys.modules, "win32process", win)
+    monkeypatch.setitem(sys.modules, "win32ts", Mock())
+    monkeypatch.setitem(
+        sys.modules, "win32event", Mock(WAIT_OBJECT_0=0, WaitForSingleObject=lambda *_: 0)
+    )
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    monkeypatch.setattr(session_idle.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    assert session_idle.probe(1) == 2_500_000
+    process.Close.assert_called_once()
