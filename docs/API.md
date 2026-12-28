@@ -258,7 +258,7 @@ Trả `200`:
 - `policy_version` khác bản agent đang có → agent gọi `GET /api/v1/policy`.
 - `commands[].type` ∈ `lock_now | unlock | add_minutes | wipe_data` (`wipe_data`: xem 4b). Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
 - Agent có thể nhận lại một lệnh đã làm (nếu heartbeat chứa ack bị mất), nên agent phải **nhớ `id` đã làm** để không cộng giờ hai lần.
-- Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua). Hiện quy tắc này áp cả cho `wipe_data`: máy tắt quá 24 giờ thì không nhận được lệnh xóa.
+- Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua). Riêng `wipe_data` không hết hạn, server gửi lại cho tới khi agent xác nhận.
 - Không có policy nào cho trẻ thì `policy_version` = 0.
 - Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `422 invalid_request`.
 - Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây (mục 4d); heartbeat vẫn là đường dự phòng.
@@ -558,3 +558,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 28/12 — TLS (4f), xóa dữ liệu quá 90 ngày, lệnh `wipe_data` (Thắng).
 - 28/12 — đăng nhập hai bước cho phụ huynh (2b). API của agent không đổi (Thắng).
 - 29/12 — agent đã mở WebSocket và làm `wipe_data`; viết lại mục 4g theo `main`. API không đổi (Thắng).
+- 29/12 — `wipe_data` không còn hết hạn sau 24 giờ. Agent không phải sửa (Thắng).

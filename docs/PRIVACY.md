@@ -134,7 +134,7 @@ Trạng thái mới nhất của máy, mỗi máy một dòng, ghi đè mỗi 60
 | `device_id` | Gửi lệnh đúng máy | 90 ngày | Không hiện cho ai |
 | `type` | Khóa ngay, mở khóa, thêm giờ, xóa dữ liệu | 90 ngày | Phụ huynh, trẻ (qua nhật ký) |
 | `value` | Số phút được thêm | 90 ngày | Phụ huynh, trẻ (qua nhật ký) |
-| `created_at` | Bỏ lệnh quá 24 giờ chưa làm | 90 ngày | Không hiện cho ai |
+| `created_at` | Bỏ lệnh quá 24 giờ chưa làm, trừ lệnh xóa dữ liệu | 90 ngày | Không hiện cho ai |
 | `acked_at` | Ngừng gửi lại lệnh đã làm xong | 90 ngày | Không hiện cho ai |
 
 #### `audit_log`
@@ -277,7 +277,7 @@ Xóa tài khoản thì bỏ ngay mọi thứ ở mục 3 của gia đình đó: 
 
 - Phụ huynh chưa tự xóa được tài khoản của mình, phải nhờ admin.
 - Xóa tài khoản chỉ xóa dữ liệu trên server. Máy của con ngừng kết nối nhưng vẫn giữ luật cũ và bộ đệm, đến khi được ghép lại hoặc gỡ ứng dụng.
-- Máy của con tắt quá 24 giờ sau khi bấm xóa thì không nhận được lệnh xóa bộ đệm. Sự kiện cũ gửi lên vẫn bị từ chối, nhưng yêu cầu cũ của trẻ còn nằm trên máy đó.
+- Máy của con đang tắt thì khi bật lại và có mạng mới xóa bộ đệm. Máy tắt quá 30 ngày thì token hết hạn, không nhận được lệnh xóa, nên yêu cầu cũ của trẻ còn nằm trên máy đó.
 - Agent chưa tự xóa yêu cầu cũ của trẻ trên máy theo thời gian, chỉ xóa khi phụ huynh bấm nút xóa.
 - Agent đã ghim chứng chỉ TLS, nhưng chỉ kết nối được khi Windows trên máy của con cũng tin chứng chỉ đó. Chưa có tệp `server_tls.pem` thì agent chỉ dùng HTTP với `127.0.0.1`, `localhost` và `10.0.2.2`, tức bản demo trong máy ảo.
 - Dòng "Tên miền vừa bị chặn" ở mục 4 viết theo phần DNS chưa vào `main`. Phần đó vào thì kiểm lại.
