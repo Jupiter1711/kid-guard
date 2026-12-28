@@ -85,3 +85,31 @@ def test_http_worker_handles_socket_auth_failure(reason):
     else:
         assert agent.tokens == {"revoked": True, "child_id": 1}
         agent.store.put.assert_called_once_with("device", agent.tokens)
+
+
+def test_https_default_port_uses_plain_host_header(monkeypatch):
+    from unittest.mock import MagicMock
+
+    transport = Mock(host="example.test", port=443, default_port=443)
+    monkeypatch.setattr(realtime, "connection", Mock(return_value=transport))
+    connector = MagicMock()
+    monkeypatch.setattr(realtime, "connect", connector)
+    with realtime.command_socket("https://example.test", "token"):
+        assert connector.call_args.args[0] == "ws://example.test/api/v1/ws"
+        assert connector.call_args.kwargs["sock"] is transport.sock
+
+
+def test_idle_connection_resets_reconnect_delay(monkeypatch):
+    from contextlib import nullcontext
+
+    agent = Mock(tokens={"access_token": "token"}, rejected_token=None, cached=True)
+    socket = Mock()
+    socket.recv.side_effect = [TimeoutError, OSError]
+    monkeypatch.setattr(
+        realtime, "command_socket", Mock(side_effect=[OSError, nullcontext(socket)])
+    )
+    stop = Mock()
+    stop.is_set.return_value = False
+    stop.wait.side_effect = [False, True]
+    realtime.listen(agent, stop)
+    assert [call.args[0] for call in stop.wait.call_args_list] == [1, 1]

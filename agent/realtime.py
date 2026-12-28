@@ -21,8 +21,9 @@ def command_socket(server, token):
         transport.connect()
         transport.sock.settimeout(None)
         host = f"[{transport.host}]" if ":" in transport.host else transport.host
+        authority = host if transport.port == transport.default_port else f"{host}:{transport.port}"
         with connect(
-            f"ws://{host}:{transport.port}/api/v1/ws",
+            f"ws://{authority}/api/v1/ws",
             sock=transport.sock,
             proxy=None,
             additional_headers={"Authorization": "Bearer " + token},
@@ -49,6 +50,7 @@ def listen(device, stop):
                     try:
                         message = socket.recv(timeout=1)
                     except TimeoutError:
+                        delay = 1
                         continue
                     payload = json.loads(message)
                     if not isinstance(payload, dict):
