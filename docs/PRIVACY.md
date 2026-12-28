@@ -27,6 +27,7 @@ Dữ liệu không gửi cho bên thứ ba. Agent chỉ nói chuyện với serv
 Cột **Ai xem được**:
 - **Phụ huynh**: người đã đăng nhập, chỉ thấy con của mình.
 - **Trẻ**: trang "Hôm nay em đã dùng gì" và "Bố mẹ đã đổi luật gì".
+- **Admin**: người quản lý tài khoản trên server, dùng trang `/admin`. Chỉ thấy những trường có ghi "admin", cộng với số con và số máy của mỗi tài khoản. Không thấy tên, báo cáo, yêu cầu hay luật của trẻ nhà khác.
 - **Không hiện cho ai**: chỉ server dùng để chạy.
 
 Người giữ máy chạy server mở được tệp database, nên máy đó phải do chính phụ huynh quản lý.
@@ -138,7 +139,7 @@ Trạng thái mới nhất của máy, mỗi máy một dòng, ghi đè mỗi 60
 
 #### `audit_log`
 
-Nhật ký thay đổi: ai, lúc nào, từ đâu, giá trị cũ và mới.
+Nhật ký thay đổi: ai, lúc nào, từ đâu, giá trị cũ và mới. Các dòng về đăng nhập và về admin (đặt admin, mở khóa, xóa tài khoản) chưa hiện trên trang nào. Khi admin mở khóa hoặc xóa một tài khoản, `old_value` giữ email của tài khoản đó 90 ngày để biết admin đã làm gì với ai.
 
 | Trường | Mục đích | Lưu | Ai xem được |
 | --- | --- | --- | --- |
@@ -160,12 +161,12 @@ Mọi mã bí mật chỉ lưu bản băm, không lưu bản gốc.
 | Trường | Mục đích | Lưu | Ai xem được |
 | --- | --- | --- | --- |
 | `id` | Phân biệt tài khoản | Theo tài khoản | Không hiện cho ai |
-| `email` | Đăng nhập, ghi tên người đổi luật | Theo tài khoản | Phụ huynh |
+| `email` | Đăng nhập, ghi tên người đổi luật | Theo tài khoản | Phụ huynh, admin |
 | `password_hash` | Kiểm tra mật khẩu, băm Argon2id | Theo tài khoản | Không hiện cho ai |
-| `role` | Phân quyền | Theo tài khoản | Không hiện cho ai |
+| `role` | Phân quyền: phụ huynh hay admin | Theo tài khoản | Admin |
 | `failed_logins` | Đếm số lần sai để khóa tạm | Theo tài khoản | Không hiện cho ai |
-| `locked_until` | Khóa 15 phút sau 5 lần sai | Theo tài khoản | Không hiện cho ai |
-| `created_at` | Đối chiếu khi có sự cố tài khoản | Theo tài khoản | Không hiện cho ai |
+| `locked_until` | Khóa 15 phút sau 5 lần sai | Theo tài khoản | Admin |
+| `created_at` | Đối chiếu khi có sự cố tài khoản | Theo tài khoản | Admin |
 
 #### `children`
 
@@ -249,7 +250,7 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 - Mật khẩu băm Argon2id. Token, mã ghép và phiên chỉ lưu bản băm SHA-256.
 - Lời nhắn của trẻ và phụ huynh mã hóa AES-GCM, khóa cất bằng DPAPI hoặc biến môi trường.
 - Server hỗ trợ TLS 1.2 trở lên. Luật gửi xuống máy của trẻ có chữ ký Ed25519.
-- Mọi truy vấn lọc theo phụ huynh đang đăng nhập, đoán mã số của nhà khác cũng không xem được.
+- Mọi truy vấn lọc theo phụ huynh đang đăng nhập, đoán mã số của nhà khác cũng không xem được. Admin cũng bị lọc như vậy.
 
 ## 6. Quyền xem và xóa
 
@@ -260,12 +261,16 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | Trẻ xem dữ liệu của mình | Biểu tượng OpenGuard → **Hôm nay em đã dùng gì** |
 | Xóa toàn bộ dữ liệu của con | Báo cáo → **Xóa toàn bộ dữ liệu của con tôi** |
 | Ngừng thu thập | Trang chính → **Gỡ** máy |
+| Xóa tài khoản và mọi dữ liệu của gia đình | Nhờ admin của server xóa ở trang `/admin` |
 
 Nút xóa bỏ ngay mọi thứ trong `events`, `daily_usage`, `child_requests`, `device_security_log` và `device_status`, rồi ra lệnh cho máy của con xóa bộ đệm. Sự kiện cũ gửi lên muộn cũng bị từ chối. Hồ sơ, luật, máy đã ghép và nhật ký thay đổi được giữ lại.
 
+Xóa tài khoản thì bỏ ngay mọi thứ ở mục 3 của gia đình đó: tài khoản, phiên đăng nhập, hồ sơ các con, máy, luật, báo cáo, yêu cầu và nhật ký về các con. Chỉ còn nhật ký đăng nhập (giờ, IP), không còn gắn với tài khoản nào, và nhật ký của admin có ghi email (xem `audit_log`). Cả hai tự xóa sau 90 ngày.
+
 ## 7. Giới hạn hiện tại
 
-- Chưa có nút xóa tài khoản phụ huynh. Muốn xóa hết thì xóa tệp `server\data\ogk.db`.
+- Phụ huynh chưa tự xóa được tài khoản của mình, phải nhờ admin.
+- Xóa tài khoản chỉ xóa dữ liệu trên server. Máy của con ngừng kết nối nhưng vẫn giữ luật cũ và bộ đệm, đến khi được ghép lại hoặc gỡ ứng dụng.
 - Agent chưa làm lệnh xóa bộ đệm (`wipe_data`), và chưa tự xóa yêu cầu cũ của trẻ trên máy.
 - Agent chưa ghim chứng chỉ TLS, nên bản demo với agent còn chạy HTTP trong mạng máy ảo.
 - Mục 4 viết theo nhánh `feature/tray-recovery` và `feature/dns-sprint2`. Hai nhánh này vào `main` thì kiểm lại.
