@@ -302,3 +302,28 @@ def test_app_duration_and_pause_do_not_count_hidden_time(tmp_path, monkeypatch):
     events = store.pending()
     assert [e["kind"] for e in events] == ["app_start", "app_start", "app_stop"]
     assert events[-1]["detail"] == {"name": "editor.exe", "duration_sec": 5}
+
+
+def test_missing_app_rules_and_policy_refresh_preserve_open_app(monkeypatch):
+    controller = Mock(policy={"version": 1})
+    controller.stop.wait.side_effect = [False, False, False, True]
+    controller.stop.is_set.return_value = False
+    controller.paused.is_set.return_value = False
+    monkeypatch.setattr(service, "active_child", lambda: (8, 0))
+
+    def scan(session, rules, current, running):
+        running.add("editor.exe")
+        if controller.policy["version"] == 2:
+            controller.policy = {"version": 3}
+        return ()
+
+    writes = Mock()
+
+    def first_start(kind, detail):
+        if kind == "app_start":
+            controller.policy = {"version": 2}
+
+    writes.event.side_effect = first_start
+    monkeypatch.setattr(service, "enforce", scan)
+    service.monitor_apps(controller, writes, Mock(cached=True, tokens={}))
+    assert [c.args[0] for c in writes.event.call_args_list] == ["app_start", "app_stop"]
