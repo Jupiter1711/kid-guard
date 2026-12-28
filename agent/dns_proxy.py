@@ -1,3 +1,4 @@
+import csv
 import html
 import json
 import os
@@ -8,6 +9,7 @@ import time
 import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 UPSTREAM = (os.environ.get("OGK_UPSTREAM", "10.0.2.3"), 53)
@@ -87,8 +89,14 @@ SAFESEARCH_TARGETS: dict[str, tuple[str, str, str | None]] = {
     "strict.bing.com": BING_SAFESEARCH,
 }
 
+# F2: Phân loại tên miền 6 nhóm & chính sách mặc định cho trẻ 6–11 tuổi (docs/API.md mục 1.3)
+CATEGORIES_FILE = Path(__file__).resolve().with_name("categories.csv")
+VALID_CATEGORIES = frozenset({"education", "entertainment", "social", "game", "adult", "unknown"})
+DEFAULT_BLOCKED_CATEGORIES = frozenset({"social", "game", "adult"})
+
 allowed: set[str] = set()
 blocked: set[str] = set()
+blocked_categories: set[str] = set(DEFAULT_BLOCKED_CATEGORIES)
 safesearch_enabled: bool = True
 policy_version = None
 log_lock = threading.Lock()
@@ -101,6 +109,37 @@ def log(message):
 
 def normalize_domain(domain: str) -> str:
     return domain.strip().lower().rstrip(".")
+
+
+def load_categories(path: Path = CATEGORIES_FILE) -> dict[str, str]:
+    catalog: dict[str, str] = {}
+    try:
+        with path.open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            for row in reader:
+                domain = normalize_domain(row.get("domain") or "")
+                category = (row.get("category") or "").strip().lower()
+                if domain and category in VALID_CATEGORIES:
+                    catalog[domain] = category
+    except OSError as error:
+        log(f"cannot read categories file {path} ({error})")
+    return catalog
+
+
+CATEGORY_MAP: dict[str, str] = load_categories()
+
+
+def classify_domain(name: str, catalog: dict[str, str] | None = None) -> str:
+    normalized = normalize_domain(name)
+    if not normalized:
+        return "unknown"
+    lookup = CATEGORY_MAP if catalog is None else catalog
+    labels = normalized.split(".")
+    for i in range(len(labels)):
+        category = lookup.get(".".join(labels[i:]))
+        if category is not None:
+            return category
+    return "unknown"
 
 
 def encode_dns_name(domain: str) -> bytes:
@@ -130,7 +169,7 @@ def get_safesearch_target(name: str) -> tuple[str, str, str | None] | None:
 
 
 def apply_policy(policy: dict) -> bool:
-    global allowed, blocked, policy_version, safesearch_enabled
+    global allowed, blocked, blocked_categories, policy_version, safesearch_enabled
     if policy.get("version") == policy_version:
         return False
     web = policy.get("web") or {}
@@ -138,15 +177,26 @@ def apply_policy(policy: dict) -> bool:
     if raw_blocked is None:
         raw_blocked = policy.get("blocked_domains", [])
     raw_allowed = web.get("allowed_domains", [])
+    raw_categories = web.get("blocked_categories")
+    if raw_categories is None:
+        raw_categories = policy.get("blocked_categories")
+    if raw_categories is None:
+        next_categories = set(DEFAULT_BLOCKED_CATEGORIES)
+    else:
+        next_categories = {
+            c.strip().lower() for c in raw_categories if c.strip().lower() in VALID_CATEGORIES
+        }
     raw_safesearch = web.get("safesearch")
     if raw_safesearch is None:
         raw_safesearch = policy.get("safesearch", True)
     blocked = {normalize_domain(d) for d in raw_blocked if normalize_domain(d)}
     allowed = {normalize_domain(d) for d in raw_allowed if normalize_domain(d)}
+    blocked_categories = next_categories
     safesearch_enabled = bool(raw_safesearch)
     policy_version = policy.get("version")
     log(
         f"policy v{policy_version}: blocking {sorted(blocked) or 'nothing'}, "
+        f"categories={sorted(blocked_categories) or 'none'}, "
         f"safesearch={'on' if safesearch_enabled else 'off'}"
     )
     return True
@@ -176,16 +226,27 @@ def parse_question(packet):
     return ".".join(labels).lower(), qtype, offset + 4
 
 
-def is_blocked(name):
-    # Thứ tự ưu tiên theo docs/API.md mục 1.3:
+def block_reason(name: str) -> str | None:
+    # Thứ tự ưu tiên 5 bậc theo docs/API.md mục 1.3:
     # 1. Whitelist an toàn NT6 (luôn cho qua, server không thể ghi đè)
     if is_safe_whitelisted(name):
-        return False
-    # 2. allowed_domains của phụ huynh
+        return None
+    # 2. allowed_domains của phụ huynh (thắng cả blocked_domains và blocked_categories)
     if matches_domain(name, allowed):
-        return False
+        return None
     # 3. blocked_domains của phụ huynh
-    return matches_domain(name, blocked)
+    if matches_domain(name, blocked):
+        return "blocked_domains"
+    # 4. Nhóm của tên miền (tra bảng categories.csv) nằm trong blocked_categories
+    category = classify_domain(name)
+    if category in blocked_categories:
+        return f"category:{category}"
+    # 5. Còn lại (kể cả unknown khi không bị chọn chặn) -> cho qua
+    return None
+
+
+def is_blocked(name: str) -> bool:
+    return block_reason(name) is not None
 
 
 def build_block_reply(query, question_end, qtype):
@@ -246,9 +307,10 @@ def handle(sock, query, client):
         except OSError as error:
             log(f"FAIL  {name} (type {qtype}): {error}")
         return
-    if is_blocked(name):
+    reason = block_reason(name)
+    if reason is not None:
         sock.sendto(build_block_reply(query, question_end, qtype), client)
-        log(f"BLOCK {name} (type {qtype})")
+        log(f"BLOCK {name} ({reason}, type {qtype})")
         return
     safesearch_target = get_safesearch_target(name)
     if safesearch_target is not None:
@@ -278,6 +340,10 @@ class BlockPage(BaseHTTPRequestHandler):
 
 
 def main():
+    log(
+        f"loaded {len(CATEGORY_MAP)} categorized domains, "
+        f"default blocked categories={sorted(blocked_categories)}"
+    )
     threading.Thread(target=poll_policy, daemon=True).start()
     web = ThreadingHTTPServer((SINKHOLE, BLOCK_PAGE_PORT), BlockPage)
     threading.Thread(target=web.serve_forever, daemon=True).start()
