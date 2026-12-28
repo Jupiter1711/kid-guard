@@ -11,3 +11,4 @@ venv/
 .ruff_cache/
 agent/*state.json
 agent/tray.token
+agent/server_tls.pem
