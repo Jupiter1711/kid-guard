@@ -20,7 +20,7 @@ Bản viết cho trẻ đọc: [PRIVACY_CHO_TRE.md](PRIVACY_CHO_TRE.md).
 - Địa chỉ đầy đủ của trang web. Chỉ giữ tên miền cấp hai: `vi.wikipedia.org/wiki/Meo` thành `wikipedia.org`.
 - Năm sinh, ảnh, trường lớp của trẻ.
 
-Dữ liệu không gửi cho bên thứ ba. Agent chỉ nói chuyện với server của gia đình.
+Dữ liệu ghi được không gửi cho bên thứ ba, agent chỉ gửi về server của gia đình. Khi con mở một trang được phép, phần DNS hỏi địa chỉ trang đó ở máy chủ DNS của mạng đang dùng, giống như khi máy không cài OpenGuard.
 
 ## 3. Dữ liệu trên server
 
@@ -50,6 +50,8 @@ Server dọn dữ liệu quá hạn lúc khởi động và mỗi 6 giờ. "Theo
 | `subject` | Tên ứng dụng hoặc tên miền cấp hai, để lập top 10 | 90 ngày | Phụ huynh, trẻ |
 | `duration_sec` | Tính thời gian dùng từng ứng dụng | 90 ngày | Phụ huynh, trẻ |
 | `policy_id` | Biết lúc đó đang áp dụng luật nào, để giải thích vì sao bị chặn | 90 ngày | Không hiện cho ai |
+
+Ứng dụng và tên miền chỉ được ghi vào đây khi con đang đăng nhập và máy đã ghép. DNS lọc cho cả máy, nên phụ huynh dùng tài khoản khác trên máy đó cũng bị chặn, nhưng không bị ghi vào báo cáo của con.
 
 #### `daily_usage`
 
@@ -243,9 +245,10 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | Số lần bị chặn | Màn hình "Hôm nay em đã dùng gì" | Hôm nay và hôm qua | Trẻ |
 | Sự kiện chờ gửi | Không mất số liệu khi mất mạng | Đến khi server nhận | Không hiện cho ai |
 | Yêu cầu của trẻ và câu trả lời | Trẻ xem lại phản hồi | Chưa có hạn (xem mục 7) | Trẻ, phụ huynh |
-| Luật đã ký | Vẫn áp dụng đúng luật khi mất mạng | Đến khi có luật mới | Trẻ (qua nhật ký), phụ huynh |
+| Luật đã ký và bản sao cho phần DNS | Vẫn áp dụng đúng luật khi mất mạng | Đến khi có luật mới | Trẻ (qua nhật ký), phụ huynh |
 | Token của máy | Kết nối với server | Đến khi gỡ máy | Không hiện cho ai |
-| Tên miền vừa bị chặn | Hiện thông báo lý do | Trong bộ nhớ, tắt máy là mất | Trẻ |
+| Địa chỉ máy chủ DNS của mạng | Hỏi địa chỉ những trang được phép | Đến khi tìm thấy địa chỉ mới | Không hiện cho ai |
+| 100 tên miền vừa bị chặn gần nhất | Hiện thông báo lý do | Trong bộ nhớ, tắt máy là mất | Mọi tài khoản trên máy (xem mục 7) |
 
 ## 5. Bảo vệ dữ liệu
 
@@ -280,6 +283,7 @@ Xóa tài khoản thì bỏ ngay mọi thứ ở mục 3 của gia đình đó: 
 - Máy của con đang tắt thì khi bật lại và có mạng mới xóa bộ đệm. Máy tắt quá 30 ngày thì token hết hạn, không nhận được lệnh xóa, nên yêu cầu cũ của trẻ còn nằm trên máy đó.
 - Agent chưa tự xóa yêu cầu cũ của trẻ trên máy theo thời gian, chỉ xóa khi phụ huynh bấm nút xóa.
 - Agent đã ghim chứng chỉ TLS, nhưng chỉ kết nối được khi Windows trên máy của con cũng tin chứng chỉ đó. Chưa có tệp `server_tls.pem` thì agent chỉ dùng HTTP với `127.0.0.1`, `localhost` và `10.0.2.2`, tức bản demo trong máy ảo.
-- Dòng "Tên miền vừa bị chặn" ở mục 4 viết theo phần DNS chưa vào `main`. Phần đó vào thì kiểm lại.
+- Danh sách tên miền vừa bị chặn trong bộ nhớ gồm cả trang bị chặn khi phụ huynh dùng máy. Tài khoản nào trên máy cũng đọc được, và nút xóa dữ liệu chưa xóa nó. Khởi động lại máy thì mất.
+- Agent mới gửi tên miền bị chặn. Tên miền con vào bình thường chưa được gửi, nên phần trang web dùng nhiều trong báo cáo còn trống.
 
 Thêm, đổi hoặc bỏ cột trong `server/models.py` thì phải sửa mục 3. `tests/test_privacy_doc.py` sẽ báo lỗi nếu quên.

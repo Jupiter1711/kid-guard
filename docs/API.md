@@ -4,7 +4,7 @@ Tài liệu này là "hợp đồng" giữa server, agent và DNS proxy.
 Nếu ai muốn đổi tên trường hay thêm trường thì **báo cả nhóm trước**, đổi xong ghi vào mục *Lịch sử thay đổi* cuối file.
 
 - Mọi API mới nằm dưới tiền tố `/api/v1`.
-- `GET /policy` cũ **giữ nguyên đến hết Sprint 1** để agent và DNS proxy hiện tại vẫn chạy (xem mục 6). Bỏ ở Sprint 2.
+- `GET /policy` cũ chỉ còn dùng cho máy **chưa ghép** (xem mục 6). Máy đã ghép chỉ nhận luật có chữ ký.
 - Thời gian trao đổi qua mạng luôn là **UTC, ISO 8601** (`2026-12-09T03:00:00Z`). "Ngày" để tính quota là ngày theo giờ Việt Nam (`Asia/Ho_Chi_Minh`).
 - Lỗi luôn trả dạng `{"error": "<mã>", "detail": "<giải thích>"}`. Dữ liệu gửi lên sai kiểu/thiếu trường → `422 invalid_request`.
 
@@ -84,7 +84,7 @@ Máy bị khóa khi **hết quota HOẶC** đang ở khung `0` của lịch.
 **Thứ tự ưu tiên** khi DNS proxy quyết định một tên miền:
 1. Whitelist an toàn NT6 (trường học, 111, cứu hộ) — **cố định trong agent**, không đến từ server, luôn cho qua.
 2. `allowed_domains` → cho qua.
-3. `blocked_domains` → chặn.
+3. `blocked_domains` → chặn. Các máy chủ DoH công khai ghi sẵn trong `agent/dns_proxy.py` cũng bị chặn ở bước này.
 4. Nhóm của tên miền (tra bảng phân loại) nằm trong `blocked_categories` → chặn.
 5. Còn lại → cho qua (nhóm `unknown` không chặn, trừ khi phụ huynh chọn chặn).
 
@@ -329,9 +329,9 @@ Trường lạ bị bỏ, không lưu. Agent **không gửi** `device_id` và `c
 | --- | --- | --- | --- |
 | `app_start` | Agent | tên tệp | Ứng dụng có cửa sổ được mở trong phiên của trẻ |
 | `app_stop` | Agent | tên tệp | Ứng dụng đóng, phiên bị khóa, hoặc sang ngày mới. `duration_sec` = thời gian dùng thật, không tính lúc idle |
-| `domain_query` | Agent (DNS) | tên miền cấp hai | Tối đa 1 sự kiện / tên miền / 5 phút |
+| `domain_query` | Agent (DNS) | tên miền cấp hai | Trong phiên của trẻ, tối đa 1 sự kiện / tên miền / 5 phút |
 | `blocked_app` | Agent | tên tệp | Mỗi lần chặn |
-| `blocked_domain` | Agent (DNS) | tên miền cấp hai | Tối đa 1 sự kiện / tên miền / 60 giây |
+| `blocked_domain` | Agent (DNS) | tên miền cấp hai | Trong phiên của trẻ, tối đa 1 sự kiện / tên miền / 60 giây |
 | `quota_warning` | Agent | `null` | Mỗi mốc trong `warn_before_min` |
 | `locked` | Agent | `null` | Phiên bị khóa vì hết quota, ngoài lịch hoặc `lock_now` |
 | `unlock_request` | **Server** | ứng dụng hoặc miền trẻ báo chặn nhầm, hoặc `null` | Nhận một yêu cầu mới của trẻ |
@@ -513,8 +513,9 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 
 | Việc | Người làm | Hiện tại trên `main` |
 | --- | --- | --- |
-| Gửi `domain_query`, `blocked_domain` (4b) | Thịnh | Chưa có gì gửi, nên top 10 tên miền chưa có số liệu thật |
-| Gửi `policy_version` trong từng sự kiện (4b) | Minh | Agent chưa gửi, nên cột `events.policy_id` để trống |
+| Gửi `domain_query` (4b) | Thịnh | Mới gửi `blocked_domain`, nên top 10 tên miền trẻ vào chưa có số liệu thật |
+| Xóa tên miền vừa bị chặn khi nhận `wipe_data` (4b) | Thịnh | Phần DNS còn giữ 100 dòng gần nhất trong bộ nhớ, tài khoản nào trên máy cũng đọc được |
+| Gửi `policy_version` trong từng sự kiện (4b) | Minh | Chỉ `blocked_domain` có. Các sự kiện khác chưa có nên cột `events.policy_id` để trống |
 | Gọi `POST /child-view` (4e) | Minh | Khay chỉ hiện hộp thoại trên máy, chưa mở trang của trẻ |
 | Ghim bằng `cafile` (4f) | Minh | Agent so đúng chứng chỉ, nhưng còn đòi Windows tin nó. Chứng chỉ tự ký phải nạp vào Trusted Root của máy trẻ thì mới kết nối được |
 | Gửi `uninstalled` (4b) | Minh | Chưa có gì gửi |
@@ -533,7 +534,7 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 
 ## 6. Đường dẫn cũ, bỏ ở G2
 
-Agent (`agent/agent.py`) và DNS proxy (`agent/dns_proxy.py`) trong bộ khung đang dùng các đường dẫn này. Không có đăng nhập, không có chữ ký.
+Chỉ còn máy chưa ghép dùng `GET /policy`: agent, và DNS proxy khi chạy riêng bằng `python dns_proxy.py`. Đường dẫn này không có đăng nhập, không có chữ ký.
 
 | Đường dẫn | Việc |
 | --- | --- |
@@ -541,7 +542,7 @@ Agent (`agent/agent.py`) và DNS proxy (`agent/dns_proxy.py`) trong bộ khung �
 | `GET /` | Trang dashboard tối thiểu |
 | `POST /` | Form demo cần đăng nhập, CSRF, `quota_minutes` (1–1440) và `blocked_domains`. Chỉnh quota tuần của thiết bị đã ghép tại `/children/{id}/rules` |
 
-Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Sprint 2) thì xóa mục này và các đường dẫn trên.
+Máy đã ghép dùng heartbeat và `GET /api/v1/policy`. Khi không cần chạy máy chưa ghép nữa thì xóa mục này và các đường dẫn trên.
 
 ## Lịch sử thay đổi
 
@@ -559,3 +560,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 28/12 — đăng nhập hai bước cho phụ huynh (2b). API của agent không đổi (Thắng).
 - 29/12 — agent đã mở WebSocket và làm `wipe_data`; viết lại mục 4g theo `main`. API không đổi (Thắng).
 - 29/12 — `wipe_data` không còn hết hạn sau 24 giờ. Agent không phải sửa (Thắng).
+- 29/12 — phần DNS đã gửi `blocked_domain`, viết lại mục 4g và 6 theo `main`. API không đổi (Thắng).
