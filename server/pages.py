@@ -1,4 +1,4 @@
-"""Phần dùng chung của các trang web: phiên đăng nhập, CSRF, template."""
+"""Phần dùng chung của các trang web: phiên đăng nhập, CSRF, quyền sở hữu, template."""
 
 from pathlib import Path
 from typing import Annotated
@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session
 
 from server import auth
 from server.clock import to_vn
+from server.crud import get_child_of_parent
 from server.db import get_db
-from server.models import WebSession
+from server.models import Child, WebSession
 
 ROOT = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(ROOT / "dashboard" / "templates"))
@@ -72,3 +73,14 @@ def require_csrf(session: Reader, csrf_token: Annotated[str, Form()] = "") -> We
 
 
 Writer = Annotated[WebSession, Depends(require_csrf)]
+
+
+def own_child(child_id: int, session: Reader, db: DB) -> Child:
+    """Chống IDOR: trẻ của nhà khác cũng trả 404 như không tồn tại."""
+    child = get_child_of_parent(db, session.parent_id, child_id)
+    if child is None:
+        raise PageExit(HTMLResponse("Không tìm thấy trẻ", status_code=404))
+    return child
+
+
+OwnChild = Annotated[Child, Depends(own_child)]
