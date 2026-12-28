@@ -50,6 +50,16 @@ def test_child_opens_same_report_with_one_time_code(client, db, child, device):
     assert client.get("/child").status_code == 401
 
 
+def test_child_page_reminds_to_rest_eyes(client, child, device):
+    preview = f"/children/{child.id}/preview"
+    beat(client, device, used_sec_today=20 * 60 - 1)
+    page = text_of(client.get(preview))
+    assert "nhìn ra xa khoảng 6 mét" in page and "mắt cần được nghỉ" not in page
+    beat(client, device, used_sec_today=65 * 60)
+    assert "mắt cần được nghỉ ít nhất 3 lần" in text_of(client.get(preview))
+    assert "Cho mắt nghỉ" not in text_of(client.get(f"/children/{child.id}/report"))
+
+
 def test_child_session_expires(client, db, child, device):
     code = client.post("/api/v1/child-view", headers=bearer(device)).json()["path"]
     client.get(code)

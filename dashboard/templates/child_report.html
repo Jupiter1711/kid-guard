@@ -23,6 +23,12 @@
     </div>
   </div>
 
+  <section class="card">
+    <h3>👀 Cho mắt nghỉ một chút</h3>
+    Cứ nhìn màn hình 20 phút, em hãy nhìn ra xa khoảng 6 mét trong 20 giây.
+    {% if report.today.eye_rests %}Hôm nay em đã dùng máy {{ report.today.used | duration }}, mắt cần được nghỉ ít nhất {{ report.today.eye_rests }} lần.{% endif %}
+  </section>
+
   {{ parts.body(report, child_base, ranges, "em") }}
 
   <section class="card">
