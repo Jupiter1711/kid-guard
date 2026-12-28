@@ -4,11 +4,19 @@
 
 Dùng VM Windows 11 với NAT, bản cài service trong README và dữ liệu thử. Giữ nguyên thiết bị, không reset SQLite giữa các ca. Chạy server riêng trên host, cổng 8000, xác nhận `http://10.0.2.2:8000/policy` truy cập được từ Windows. Đo trên VM có snapshot, không thử tắt tiến trình trên máy đang sử dụng.
 
-Trong PowerShell quản trị ở Windows, chạy `python \\VBoxSvr\ogk\docs\measure_recovery.py`. Script chỉ đọc IPC `/today` để tránh phát nhịp giả cho tray. Mỗi 250 ms kiểm tra trạng thái do service công bố, tối đa 90 giây. Ghi ngày, số giây đã dùng trước và sau, thời gian phục hồi. Với hai ca mạng, bấm Enter ngay khi khôi phục để giảm sai số thao tác.
+Trên host, kiểm tra `VBoxManage showvminfo OGK_Sprint3 --machinereadable` có `VMState="running"` và `cableconnected1="on"`. Chỉ thao tác trên VM thử có ổ đĩa riêng. Nếu giao diện bị đóng, kiểm tra trạng thái trước khi mở lại. Khi máy đã chạy headless, chọn **Show** trong VirtualBox Manager.
+
+Trong PowerShell quản trị ở Windows, chạy trực tiếp để nhìn thấy từng lời nhắc, sau đó chép ba dòng JSON vào tệp kết quả.
+
+```powershell
+python -u \\VBoxSvr\ogk\docs\measure_recovery.py
+```
+
+Script chỉ đọc IPC `/today` để tránh phát nhịp giả cho tray. Mỗi 250 ms kiểm tra trạng thái do service công bố, tối đa 90 giây. Ghi ngày, số giây đã dùng trước và sau, thời gian phục hồi. Với hai ca mạng, bấm Enter ngay khi khôi phục để giảm sai số thao tác. Giá trị đo bắt đầu từ lần bấm Enter, nên có thể thấp hơn thời gian thực. Kết quả cần có ba dòng JSON tương ứng với `network`, `server` và `agent`.
 
 | Ca | Tác động | Dự kiến | Cách đo |
 |---|---|---|---|
-| Mất mạng | Trên host chạy `VBoxManage controlvm OGK_Windows setlinkstate1 off`, sau đó `on` | Service còn chạy, tiếp tục dùng luật, nhận lại kết nối | Từ bật lại liên kết tới IPC báo online |
+| Mất mạng | Trên host chạy `VBoxManage controlvm OGK_Sprint3 setlinkstate1 off`, sau đó `VBoxManage controlvm OGK_Sprint3 setlinkstate1 on` | Service còn chạy, tiếp tục dùng luật, nhận lại kết nối | Từ bật lại liên kết tới IPC báo online |
 | Server dừng | Dừng đúng server thử, giữ NIC hoạt động rồi chạy lại cùng URL và dữ liệu | Luật và quota còn hiệu lực khi không nhận được phản hồi | Từ lúc server sẵn sàng tới IPC báo online |
 | Tiến trình dừng đột ngột | Xác nhận trong script để dừng PID của chính service OpenGuardKids | SCM khởi động lại, đọc SQLite và kết nối lại | Từ lúc kết thúc tiến trình tới IPC online ở tiến trình mới |
 
