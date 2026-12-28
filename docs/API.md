@@ -483,7 +483,7 @@ Server chỉ gửi một loại tin, **cùng dạng với phản hồi heartbeat
 - Token chỉ kiểm lúc bắt tay, nên access token hết hạn hay được đổi thì kết nối đang mở vẫn dùng tiếp. Phụ huynh gỡ thiết bị thì server đóng ngay bằng `4401 revoked`.
 - Danh sách kết nối giữ trong bộ nhớ → server chạy **1 tiến trình** (`--workers 1`), giống rate limit hiện nay.
 - Hai phía đều dùng thư viện `websockets`. Kết nối này ghim chứng chỉ như HTTPS.
-- **Đo cho M4:** `acked_at - created_at` của từng lệnh, tối thiểu 30 mẫu, trên máy ảo có agent thật.
+- **Đo cho M4:** `acked_at - created_at` của từng lệnh, tối thiểu 30 mẫu, trên máy ảo có agent thật. Bấm lệnh trên dashboard rồi chạy `python scripts/measure_commands.py` trên máy đang chạy server.
 
 ---
 
