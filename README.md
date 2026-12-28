@@ -197,6 +197,8 @@ Agent gửi lô qua `POST /api/v1/events/batch`. Server chống trùng theo thi�
 
 Khi nâng cấp, cài lại phụ thuộc trong `agent/requirements.txt` để có `websockets`. Sau khi xác minh luật đầu tiên, service mở `/api/v1/ws` với cùng quy tắc ghim TLS. Lệnh khẩn được thực hiện ngay, ghi vào SQLite rồi xác nhận bằng heartbeat. Khi mất kết nối, service thử lại sau 1, 2, 4, 8, 16 rồi 30 giây và tiếp tục dùng heartbeat dự phòng.
 
+Khi nhận `wipe_data`, Agent xóa sự kiện, lịch sử yêu cầu và thống kê chặn cục bộ trước khi xác nhận. Luật, thời gian đã dùng trong ngày và mã lệnh đã thực hiện vẫn được giữ. Lệnh gửi lại cùng mã không xóa dữ liệu mới.
+
 Sau khi ghép, service gửi heartbeat mỗi 60 giây, lấy giờ server cộng thời gian monotonic và ghi sự kiện khi lệch quá 120 giây. Nếu khởi động lại khi offline, Agent dùng mốc đã lưu và đợi server xác nhận trước khi sang ngày mới. Lệnh mở khóa từ phụ huynh chỉ bỏ khóa từ xa, lịch và quota vẫn áp dụng.
 
 Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.

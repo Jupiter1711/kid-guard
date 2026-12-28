@@ -52,6 +52,8 @@ def apply_commands(state, commands, confirmed=()):
                 if type(minutes) is not int or not 1 <= minutes <= 240:
                     continue
                 state["bonus"] = state.get("bonus", 0) + minutes
+            elif kind == "wipe_data":
+                state["wipe_pending"] = True
             elif kind in {"lock_now", "unlock"}:
                 state["remote_lock"] = kind == "lock_now"
             else:

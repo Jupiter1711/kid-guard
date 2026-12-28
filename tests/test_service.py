@@ -1,6 +1,6 @@
 import ctypes
 import sys
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 with (
     patch.dict(
@@ -323,7 +323,7 @@ def test_missing_app_rules_and_policy_refresh_preserve_open_app(monkeypatch):
             controller.policy = {"version": 3}
         return ()
 
-    writes = Mock()
+    writes = MagicMock()
 
     def first_start(kind, detail, **kwargs):
         if kind == "app_start":
@@ -430,7 +430,7 @@ def test_unpaired_idle_session_keeps_app_enforcement_active(monkeypatch):
     monkeypatch.setattr(service, "active_child", lambda: (8, 60))
     scan = Mock(return_value=())
     monkeypatch.setattr(service, "enforce", scan)
-    writes = Mock()
+    writes = MagicMock()
     service.monitor_apps(controller, writes, None)
     assert scan.call_count == 2
     writes.event.assert_not_called()
@@ -517,3 +517,76 @@ def test_urgent_lock_disconnects_before_ack_and_survives_busy_database(tmp_path,
 
         monkeypatch.setattr(controller.stop, "wait", tick)
         service.run(controller, store, Mock(pulse=service.time.monotonic()), agent)
+
+
+def test_wipe_commits_before_ack_and_replay_keeps_new_requests(tmp_path, monkeypatch):
+    from datetime import datetime
+    from queue import SimpleQueue
+    from uuid import uuid4
+
+    store = service.Store(tmp_path / "agent.db")
+    store.put("signed", {"version": 3})
+    store.event("app_start", {"name": "old.exe"})
+    store.submit({"id": str(uuid4()), "kind": "false_block", "reason": "old"})
+    controller = service.Controller({"used_seconds": 42, "commands": {"seen": ["prior"]}})
+    store.record_block(controller.day, "old")
+    agent = Mock(cached=True, inbox=SimpleQueue())
+    command = {"id": "cmd_2", "type": "wipe_data"}
+
+    def receive():
+        agent.inbox.put((datetime.now(service.VIETNAM), service.time.monotonic(), [command], []))
+
+    receive()
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    with store.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+
+        def tick(_):
+            if db.in_transaction:
+                agent.ack_due.set.assert_not_called()
+                assert store.pending()
+                db.rollback()
+            elif agent.ack_due.set.call_count == 1:
+                assert not store.pending() and not store.requests()
+                assert not store.summary(controller.day)
+                assert store.get("signed") == {"version": 3}
+                usage = store.get("usage")
+                assert usage["used_seconds"] == 42
+                assert usage["commands"]["seen"] == ["cmd_2", "prior"]
+                assert usage["commands"]["acks"] == ["cmd_2"]
+                store.submit({"id": str(uuid4()), "kind": "false_block", "reason": "new"})
+                receive()
+            else:
+                controller.stop.set()
+
+        monkeypatch.setattr(controller.stop, "wait", tick)
+        service.run(controller, store, Mock(pulse=0), agent)
+    assert [item["reason"] for item in store.requests()] == ["new"]
+
+
+def test_wipe_drops_buffered_history_and_open_app_duration(tmp_path, monkeypatch):
+    store = service.Store(tmp_path / "db")
+    writes = service.PendingWrites(store)
+    writes.blocks.append(("2026-12-28", "old"))
+    controller = Mock(policy={}, time_policy=Mock(idle_limit_seconds=0))
+    controller.stop.is_set.return_value = False
+    controller.paused.is_set.return_value = False
+    controller.stop.wait.side_effect = [False, False, False, True]
+    monkeypatch.setattr(service, "active_child", lambda: (8, 0))
+    scans = iter([1, 2, 3])
+
+    def scan(session, rules, current, running):
+        if next(scans) == 2:
+            writes.discard_activity()
+            writes.settings["usage"] = {"used_seconds": 42}
+        running.add("editor.exe")
+        return ()
+
+    monkeypatch.setattr(service, "enforce", scan)
+    monkeypatch.setattr(service, "time", Mock(monotonic=Mock(side_effect=[1, 100, 105])))
+    service.monitor_apps(controller, writes, Mock(cached=True, tokens={}))
+    assert writes.flush()
+    assert not store.summary("2026-12-28")
+    assert [event["kind"] for event in store.pending()] == ["app_start", "app_stop"]
+    assert store.pending()[-1]["detail"]["duration_sec"] == 5

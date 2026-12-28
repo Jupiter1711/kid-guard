@@ -79,6 +79,8 @@ def test_paused_device_only_sends_alert_and_explicit_requests(tmp_path):
     from uuid import uuid4
 
     agent = device.Device.__new__(device.Device)
+    agent.wipe_lock = threading.Lock()
+    agent.pending_wipes = set()
     agent.store = device.Store(tmp_path / "db")
     agent.store.event("session_blocked", {})
     agent.store.event("tray_failure", {})
@@ -123,3 +125,24 @@ def test_pause_during_refresh_prevents_activity_retry(monkeypatch, path, body):
         agent.send(path, body)
     assert send.call_count == 2
     assert agent.tokens["access_token"] == "new"
+
+
+def test_received_wipe_blocks_upload_until_durable(tmp_path):
+    import threading
+    from queue import SimpleQueue
+
+    agent = device.Device.__new__(device.Device)
+    agent.store = device.Store(tmp_path / "db")
+    agent.wipe_lock = threading.Lock()
+    agent.pending_wipes = set()
+    agent.inbox = SimpleQueue()
+    agent.send = Mock()
+    agent.receive(
+        {"server_time": "2026-12-28T12:00:00Z", "commands": [{"id": "w", "type": "wipe_data"}]}
+    )
+    assert not agent.can_upload()
+    with pytest.raises(InterruptedError):
+        agent.send_activity("/child-requests/sync", {})
+    agent.send.assert_not_called()
+    agent.store.wipe_activity({"commands": {"seen": ["w"]}})
+    assert agent.can_upload()
