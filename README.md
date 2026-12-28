@@ -2,7 +2,15 @@
 
 Ứng dụng hỗ trợ cha mẹ quản lý việc sử dụng máy tính của trẻ em. Đồ án môn Mạng máy tính, Khoa CNTT, HCMUS.
 
-Trạng thái hiện tại: **walking skeleton**, bản tối thiểu chạy được từ đầu đến cuối.
+## Cài nhanh trong phòng thực hành
+
+Mục tiêu 15 phút khi đã có Python 3.11, Windows 11, VirtualBox Guest Additions và mạng NAT. Máy Windows cần Python cài cho mọi người dùng, tài khoản quản trị `phuhuynh` và tài khoản chuẩn `be`. Chia sẻ repo ở chế độ chỉ đọc tên `ogk`. Thử trên VM có snapshot, tránh dùng máy đang làm việc.
+
+1. Bấm giờ. Trên host, [chạy server và seed](#chạy-server-trên-laptop). Kiểm tra `/policy` trả JSON trong VM.
+2. Trong CMD quản trị Windows, [cài service](#chạy-service-trên-windows-1011-trong-vm) từ thư mục chia sẻ. Kiểm tra `sc.exe query OpenGuardKids` báo `RUNNING`.
+3. Đăng nhập lại `be`, kiểm tra khay hiển thị số phút. Đổi quota trên dashboard demo, chờ khoảng 10 giây để khay cập nhật. Dừng bấm giờ, ghi thời lượng và phiên bản môi trường. Xem [thực nghiệm M5 và M6](docs/M5-M6-Windows-Agent.md).
+
+Server trong nhánh này có database và dashboard demo. Đăng nhập phụ huynh, ghép đôi và heartbeat cần server API v1. Demo chưa ghép không kiểm chứng được luật ký, ghim TLS và đồng bộ giờ.
 
 ## Cấu trúc
 
@@ -17,7 +25,16 @@ demo/        Video demo
 
 ## Chạy server trên laptop
 
-Yêu cầu: Python 3.11.
+Trên Ubuntu, từ gốc repo chạy các lệnh sau.
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r server/requirements.txt
+.venv/bin/python -m server.seed
+.venv/bin/python -m uvicorn server.main:app --host 127.0.0.1 --port 8000
+```
+
+Trên Windows dùng CMD.
 
 ```
 py -3.11 -m venv .venv
@@ -35,7 +52,7 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 
 ## Chạy agent trong máy ảo
 
-Agent hiện là script Python chạy bằng tài khoản của trẻ (`be`), chưa phải Windows Service. Không cần cài thêm thư viện.
+Chế độ tùy chọn để thử giao diện bằng script Python. Bỏ qua nếu đã cài service.
 
 1. Đăng nhập `phuhuynh`, chạy `\\VBoxSvr\ogk\agent\sync.bat` để chép agent vào `C:\ogk\agent`.
 2. Đăng xuất, đăng nhập `be`, mở CMD:
@@ -48,7 +65,7 @@ Agent đọc luật từ `http://10.0.2.2:8000` mỗi 10 giây. Đổi địa ch
 
 Agent dùng giờ Việt Nam (UTC+7). Với policy có `time`, Agent chọn `quota_weekday_min` từ thứ Hai đến thứ Sáu và `quota_weekend_min` vào thứ Bảy, Chủ nhật. Mỗi hàng của `schedule` gồm 48 ô nửa giờ, theo thứ tự từ 00:00. Ô `0` khóa ngay ở lần kiểm tra tiếp theo, ô `1` cho dùng trong quota. Khi hết quota, Agent dùng `grace_sec` (mặc định 60 giây). Với `idle_limit_sec` dương, Agent dừng đếm khi idle đạt ngưỡng (mặc định 300 giây). Giá trị 0 cho phép đếm suốt thời gian phiên mở khóa. Các mốc trong `warn_before_min` tính bằng phút còn lại (mặc định 10, 5, 1). Danh sách rỗng tắt cảnh báo trước giờ. Dashboard hiển thị hai quota riêng khi có `time`. Với luật demo, một quota chung áp dụng cả tuần.
 
-Nếu chép Agent thủ công vào Windows, chép cả `agent.py` và `time_policy.py` vào cùng thư mục. Có thể kiểm tra các mốc lịch trên Ubuntu từ gốc repo bằng `.venv/bin/python -m unittest discover -s tests`.
+Nếu chép Agent thủ công vào Windows, chép toàn bộ tệp Python trong `agent` vào cùng thư mục. Có thể kiểm tra các mốc lịch trên Ubuntu từ gốc repo bằng `.venv/bin/python -m unittest discover -s tests`.
 
 ## Chạy DNS proxy trong máy ảo
 
@@ -66,7 +83,7 @@ Làm bằng tài khoản `phuhuynh` (admin):
 CI trên GitHub kiểm tra ruff và pytest. Chạy trước ở máy mình cho chắc (`ruff format .` tự sửa định dạng):
 
 ```
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -r server/requirements.txt
 ruff format .
 ruff check .
 python -m pytest
@@ -79,10 +96,12 @@ python -m pytest
 Dùng Python 3.11 cài cho mọi người dùng. Chạy trình cài và đăng ký khay bằng cùng bản Python toàn máy, ngoài môi trường ảo. Trong CMD quản trị, cài pywin32 và chép mã đã duyệt vào thư mục chỉ quản trị viên được sửa. Không chạy service từ thư mục chia sẻ hoặc thư mục trẻ có quyền ghi.
 
 ```bat
-python -m pip install -r C:\ogk\agent\requirements.txt
+curl.exe --fail http://10.0.2.2:8000/policy
+python -c "import sys; print(sys.version, sys.executable)"
+python -m pip install -r \\VBoxSvr\ogk\agent\requirements.txt
 mkdir "%ProgramFiles%\OpenGuardKids"
-copy C:\ogk\agent\*.py "%ProgramFiles%\OpenGuardKids\"
-copy C:\ogk\agent\install-service.cmd "%ProgramFiles%\OpenGuardKids\"
+copy \\VBoxSvr\ogk\agent\*.py "%ProgramFiles%\OpenGuardKids\"
+copy \\VBoxSvr\ogk\agent\install-service.cmd "%ProgramFiles%\OpenGuardKids\"
 cd /d "%ProgramFiles%\OpenGuardKids"
 install-service.cmd
 sc.exe query OpenGuardKids
