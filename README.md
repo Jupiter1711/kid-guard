@@ -24,14 +24,26 @@ py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install -r server\requirements.txt
 python -m server.seed
+python -m server.signing init
 python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 `python -m server.seed` tạo database SQLite `server\data\ogk.db` và tài khoản demo `demo@openguard.test` / `demo-phuhuynh-2026` (2 trẻ, mỗi trẻ có chính sách mặc định cho 6–11 tuổi). Chạy lại nhiều lần cũng không sao. Muốn làm lại từ đầu thì xóa `server\data\ogk.db`.
 
+`python -m server.signing init` tạo khóa ký policy `server\data\signing_key.pem` (bí mật, không commit) và xuất khóa công khai `agent\server_pub.pem` cho agent. Chỉ máy chạy server demo mới commit file `server_pub.pem` này.
+
 - Dashboard phụ huynh: http://127.0.0.1:8000
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy
+
+## Thử đăng nhập và ghép đôi thiết bị
+
+1. Mở http://127.0.0.1:8000, đăng nhập `demo@openguard.test` / `demo-phuhuynh-2026` (hoặc tự đăng ký tài khoản mới).
+2. Ở thẻ của một bé, bấm **Tạo mã ghép máy** → nhận mã 8 ký tự, hạn 10 phút.
+3. Mở http://127.0.0.1:8000/docs (Swagger) và gọi `POST /api/v1/enroll` với mã đó, `device_name`, `fingerprint` (chuỗi ≥ 16 ký tự) → nhận `device_id` và cặp token. Quay lại dashboard sẽ thấy máy mới.
+4. Bấm **Authorize**, dán `access_token` vào ô Bearer, gọi `POST /api/v1/heartbeat` và `GET /api/v1/policy`.
+5. Muốn gọi API ghi của phụ huynh trên `/docs` (vd. `POST /api/v1/devices/{device_id}/commands` với `{"type": "add_minutes", "value": 15}`): gọi `GET /api/v1/me`, chép `csrf_token`, bấm **Authorize** và dán vào ô `X-CSRF-Token`.
+6. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
 
 ## Chạy agent trong máy ảo
 

@@ -1,0 +1,248 @@
+"""Các API dưới /api/v1 (docs/API.md). Lỗi luôn trả {"error": ..., "detail": ...}."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from server import auth, devices, heartbeat, signing
+from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
+from server.db import get_db
+from server.models import Device, Parent
+from server.ratelimit import RateLimiter
+
+router = APIRouter(prefix="/api/v1")
+
+# Đoán mã ghép: tối đa 10 lần / 10 phút cho mỗi IP (kèm 32^8 ≈ 10^12 tổ hợp)
+enroll_limiter = RateLimiter(max_hits=10, window_sec=600)
+refresh_limiter = RateLimiter(max_hits=30, window_sec=600)
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, detail: str):
+        self.status, self.code, self.detail = status, code, detail
+
+
+async def api_error_handler(_request: Request, exc: ApiError):
+    return JSONResponse({"error": exc.code, "detail": exc.detail}, status_code=exc.status)
+
+
+async def validation_error_handler(_request: Request, exc: RequestValidationError):
+    fields = ", ".join(".".join(str(p) for p in err["loc"][1:]) for err in exc.errors())
+    return JSONResponse(
+        {"error": "invalid_request", "detail": f"Dữ liệu gửi lên không hợp lệ: {fields}"},
+        status_code=422,
+    )
+
+
+def iso_utc(dt: datetime) -> str:
+    return dt.replace(microsecond=0).isoformat() + "Z"
+
+
+def client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+DB = Annotated[Session, Depends(get_db)]
+
+# ---------- Ai đang gọi ----------
+
+
+csrf_header = APIKeyHeader(name="X-CSRF-Token", auto_error=False)  # ô CSRF trên /docs
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def current_parent(
+    request: Request,
+    db: DB,
+    csrf: Annotated[str | None, Depends(csrf_header)],
+) -> Parent:
+    """Phụ huynh đang đăng nhập, đọc từ cookie phiên (F5).
+
+    Mọi request GHI (POST/PUT/PATCH/DELETE) còn phải gửi header X-CSRF-Token đúng
+    với phiên, nếu không trả 403. Lấy token bằng GET /api/v1/me.
+    """
+    session = auth.get_session(db, request.cookies.get(auth.SESSION_COOKIE))
+    if session is None:
+        raise ApiError(401, "not_authenticated", "Phụ huynh chưa đăng nhập")
+    if request.method not in SAFE_METHODS and not auth.csrf_ok(session, csrf):
+        raise ApiError(403, "csrf_failed", "Thiếu hoặc sai X-CSRF-Token")
+    request.state.web_session = session
+    return db.get(Parent, session.parent_id)
+
+
+bearer_scheme = HTTPBearer(auto_error=False)  # hiện nút "Authorize" trên trang /docs
+
+
+def current_device(
+    db: DB,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> Device:
+    """Dùng cho API của agent (heartbeat, policy): header Authorization: Bearer <access>."""
+    if creds is None or not creds.credentials:
+        raise ApiError(401, "invalid_token", "Thiếu header Authorization: Bearer")
+    try:
+        return devices.device_from_access_token(db, creds.credentials)
+    except devices.DeviceAuthError as e:
+        raise ApiError(401, e.code, e.detail) from None
+
+
+CurrentParent = Annotated[Parent, Depends(current_parent)]
+CurrentDevice = Annotated[Device, Depends(current_device)]
+
+
+@router.get("/me")
+def me(request: Request, parent: CurrentParent):
+    """Thông tin phụ huynh đang đăng nhập + csrf_token để gọi các API ghi."""
+    return {
+        "parent_id": parent.id,
+        "email": parent.email,
+        "csrf_token": request.state.web_session.csrf_token,
+    }
+
+
+# ---------- Ghép đôi (phía phụ huynh) ----------
+
+
+class PairingCodeIn(BaseModel):
+    child_id: int
+
+
+@router.post("/pairing-codes", status_code=201)
+def create_pairing_code(
+    body: PairingCodeIn,
+    request: Request,
+    db: DB,
+    parent: CurrentParent,
+):
+    child = get_child_of_parent(db, parent.id, body.child_id)  # chống IDOR
+    if child is None:
+        raise ApiError(404, "not_found", "Không tìm thấy trẻ")
+    code, expires_at = devices.create_pairing_code(db, child, parent.id, client_ip(request))
+    return {"code": code, "expires_at": iso_utc(expires_at)}
+
+
+@router.delete("/devices/{device_id}", status_code=204)
+def revoke_device(
+    device_id: str,
+    request: Request,
+    db: DB,
+    parent: CurrentParent,
+):
+    device = get_device_of_parent(db, parent.id, device_id)  # chống IDOR
+    if device is None or device.revoked_at is not None:
+        raise ApiError(404, "not_found", "Không tìm thấy thiết bị")
+    devices.revoke_device(db, device, parent.id, client_ip(request))
+    return Response(status_code=204)
+
+
+# ---------- Ghép đôi + token (phía agent) ----------
+
+
+class EnrollIn(BaseModel):
+    code: str = Field(min_length=8, max_length=16)
+    device_name: str = Field(min_length=1, max_length=64)
+    fingerprint: str = Field(min_length=16, max_length=128)
+
+
+class RefreshIn(BaseModel):
+    device_id: str = Field(max_length=40)
+    refresh_token: str = Field(max_length=128)
+
+
+def _token_response(t: devices.TokenPair) -> dict:
+    return {
+        "device_id": t.device_id,
+        "child_id": t.child_id,
+        "access_token": t.access_token,
+        "access_expires_in": t.access_expires_in,
+        "refresh_token": t.refresh_token,
+        "heartbeat_sec": devices.HEARTBEAT_SEC,
+    }
+
+
+@router.post("/enroll", status_code=201)
+def enroll(body: EnrollIn, request: Request, db: DB):
+    ip = client_ip(request)
+    if not enroll_limiter.hit(ip or "unknown"):
+        raise ApiError(429, "rate_limited", "Thử quá nhiều lần, đợi 10 phút")
+    try:
+        tokens = devices.enroll_device(db, body.code, body.device_name, body.fingerprint, ip)
+    except devices.DeviceAuthError as e:
+        raise ApiError(400, e.code, e.detail) from None
+    return _token_response(tokens)
+
+
+@router.post("/token/refresh")
+def refresh(body: RefreshIn, request: Request, db: DB):
+    if not refresh_limiter.hit(client_ip(request) or "unknown"):
+        raise ApiError(429, "rate_limited", "Thử quá nhiều lần, đợi 10 phút")
+    try:
+        tokens = devices.refresh_tokens(db, body.device_id, body.refresh_token)
+    except devices.DeviceAuthError as e:
+        raise ApiError(401, e.code, e.detail) from None
+    return _token_response(tokens)
+
+
+# ---------- Policy đã ký (phía agent) ----------
+
+
+@router.get("/policy")
+def get_signed_policy(db: DB, device: CurrentDevice):
+    row = policy_for_device(db, device.id)
+    if row is None:
+        raise ApiError(404, "not_found", "Trẻ chưa có policy")
+    try:
+        key = signing.load_private_key()
+    except signing.SigningKeyMissing as e:
+        raise ApiError(503, "signing_key_missing", str(e)) from None
+    return signing.sign_policy(signing.policy_document(row), key)
+
+
+# ---------- Heartbeat + lệnh (phía agent và phụ huynh) ----------
+
+
+class HeartbeatIn(BaseModel):
+    policy_version: int = Field(ge=0)
+    used_sec_today: int = Field(ge=0, le=86400)
+    state: Literal["active", "idle", "locked"]
+    agent_time: datetime
+    acked_commands: list[str] = Field(default_factory=list, max_length=100)
+
+
+@router.post("/heartbeat")
+def post_heartbeat(body: HeartbeatIn, db: DB, device: CurrentDevice):
+    return heartbeat.process_heartbeat(
+        db,
+        device,
+        policy_version=body.policy_version,
+        used_sec_today=body.used_sec_today,
+        state=body.state,
+        agent_time=body.agent_time,
+        acked_commands=body.acked_commands,
+    )
+
+
+class CommandIn(BaseModel):
+    type: Literal["lock_now", "unlock", "add_minutes"]
+    value: int | None = Field(default=None, ge=1, le=heartbeat.ADD_MINUTES_MAX)
+
+
+@router.post("/devices/{device_id}/commands", status_code=201)
+def create_command(
+    device_id: str, body: CommandIn, request: Request, db: DB, parent: CurrentParent
+):
+    device = get_device_of_parent(db, parent.id, device_id)  # chống IDOR
+    if device is None or device.revoked_at is not None:
+        raise ApiError(404, "not_found", "Không tìm thấy thiết bị")
+    if (body.type == "add_minutes") != (body.value is not None):
+        raise ApiError(422, "invalid_request", "Chỉ add_minutes mới có value (số phút 1–240)")
+    cmd = heartbeat.enqueue_command(
+        db, device, body.type, body.value, parent.id, client_ip(request)
+    )
+    return {"id": heartbeat.command_id(cmd), "type": cmd.type, "value": cmd.value}

@@ -1,0 +1,287 @@
+{
+  "note": "Bộ mẫu kiểm thử chữ ký policy. Khóa trong file này là khóa giả, ai cũng biết.",
+  "how_to_sign": "json.dumps(policy, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8'), ký Ed25519, base64",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAMKdU6eYWj+8pllS+PIDZkDXrfYZY4mFMOHvrwYOJkVE=\n-----END PUBLIC KEY-----\n",
+  "canonical_payload_of_valid": "{\"apps\":{\"rules\":[{\"action\":\"block\",\"label\":\"Trò chơi X\",\"name\":\"game.exe\",\"sha256\":\"6ca5cab77e702c787b4c14b3d3bf26bad43da606be6eed04ab0b9720120ae081\"}]},\"child_id\":1,\"issued_at\":\"2026-12-09T03:00:00Z\",\"time\":{\"grace_sec\":60,\"idle_limit_sec\":300,\"quota_weekday_min\":90,\"quota_weekend_min\":120,\"schedule\":[\"000000000000000011111111111111111111111111000000\",\"000000000000000011111111111111111111111111000000\",\"000000000000000011111111111111111111111111000000\",\"000000000000000011111111111111111111111111000000\",\"000000000000000011111111111111111111111111000000\",\"000000000000000000111111111111111111111111110000\",\"000000000000000000111111111111111111111111110000\"],\"warn_before_min\":[10,5,1]},\"version\":7,\"web\":{\"allowed_domains\":[],\"blocked_categories\":[\"social\",\"game\",\"adult\"],\"blocked_domains\":[\"example.com\"],\"safesearch\":true}}",
+  "agent_state": {
+    "child_id": 1,
+    "current_version": 6
+  },
+  "cases": [
+    {
+      "name": "valid",
+      "envelope": {
+        "policy": {
+          "child_id": 1,
+          "version": 7,
+          "issued_at": "2026-12-09T03:00:00Z",
+          "time": {
+            "quota_weekday_min": 90,
+            "quota_weekend_min": 120,
+            "schedule": [
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000000111111111111111111111111110000",
+              "000000000000000000111111111111111111111111110000"
+            ],
+            "warn_before_min": [
+              10,
+              5,
+              1
+            ],
+            "grace_sec": 60,
+            "idle_limit_sec": 300
+          },
+          "apps": {
+            "rules": [
+              {
+                "name": "game.exe",
+                "sha256": "6ca5cab77e702c787b4c14b3d3bf26bad43da606be6eed04ab0b9720120ae081",
+                "action": "block",
+                "label": "Trò chơi X"
+              }
+            ]
+          },
+          "web": {
+            "blocked_categories": [
+              "social",
+              "game",
+              "adult"
+            ],
+            "blocked_domains": [
+              "example.com"
+            ],
+            "allowed_domains": [],
+            "safesearch": true
+          }
+        },
+        "sig": "R23U/zTOO82gSuPAD60PfljxKx3NlMBogWY2mTBudEYO5TOpYzvmDkGcoNangzVFb1Qja9XyagXAFpG3dMoEDg==",
+        "kid": "k1"
+      },
+      "expect": "accept"
+    },
+    {
+      "name": "tampered_quota",
+      "envelope": {
+        "policy": {
+          "child_id": 1,
+          "version": 7,
+          "issued_at": "2026-12-09T03:00:00Z",
+          "time": {
+            "quota_weekday_min": 600,
+            "quota_weekend_min": 120,
+            "schedule": [
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000000111111111111111111111111110000",
+              "000000000000000000111111111111111111111111110000"
+            ],
+            "warn_before_min": [
+              10,
+              5,
+              1
+            ],
+            "grace_sec": 60,
+            "idle_limit_sec": 300
+          },
+          "apps": {
+            "rules": [
+              {
+                "name": "game.exe",
+                "sha256": "6ca5cab77e702c787b4c14b3d3bf26bad43da606be6eed04ab0b9720120ae081",
+                "action": "block",
+                "label": "Trò chơi X"
+              }
+            ]
+          },
+          "web": {
+            "blocked_categories": [
+              "social",
+              "game",
+              "adult"
+            ],
+            "blocked_domains": [
+              "example.com"
+            ],
+            "allowed_domains": [],
+            "safesearch": true
+          }
+        },
+        "sig": "R23U/zTOO82gSuPAD60PfljxKx3NlMBogWY2mTBudEYO5TOpYzvmDkGcoNangzVFb1Qja9XyagXAFpG3dMoEDg==",
+        "kid": "k1"
+      },
+      "expect": "reject_signature"
+    },
+    {
+      "name": "signed_by_other_key",
+      "envelope": {
+        "policy": {
+          "child_id": 1,
+          "version": 7,
+          "issued_at": "2026-12-09T03:00:00Z",
+          "time": {
+            "quota_weekday_min": 90,
+            "quota_weekend_min": 120,
+            "schedule": [
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000000111111111111111111111111110000",
+              "000000000000000000111111111111111111111111110000"
+            ],
+            "warn_before_min": [
+              10,
+              5,
+              1
+            ],
+            "grace_sec": 60,
+            "idle_limit_sec": 300
+          },
+          "apps": {
+            "rules": [
+              {
+                "name": "game.exe",
+                "sha256": "6ca5cab77e702c787b4c14b3d3bf26bad43da606be6eed04ab0b9720120ae081",
+                "action": "block",
+                "label": "Trò chơi X"
+              }
+            ]
+          },
+          "web": {
+            "blocked_categories": [
+              "social",
+              "game",
+              "adult"
+            ],
+            "blocked_domains": [
+              "example.com"
+            ],
+            "allowed_domains": [],
+            "safesearch": true
+          }
+        },
+        "sig": "Qw9Kom6bJW9603d2vL+fHjZk4wc7BV+bwbv6E8q5z42IMVbkdkXyCk9ZQCjqlL2zOblrM3o5B0f0LivHABj+BQ==",
+        "kid": "k1"
+      },
+      "expect": "reject_signature"
+    },
+    {
+      "name": "other_child",
+      "envelope": {
+        "policy": {
+          "child_id": 2,
+          "version": 7,
+          "issued_at": "2026-12-09T03:00:00Z",
+          "time": {
+            "quota_weekday_min": 90,
+            "quota_weekend_min": 120,
+            "schedule": [
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000000111111111111111111111111110000",
+              "000000000000000000111111111111111111111111110000"
+            ],
+            "warn_before_min": [
+              10,
+              5,
+              1
+            ],
+            "grace_sec": 60,
+            "idle_limit_sec": 300
+          },
+          "apps": {
+            "rules": [
+              {
+                "name": "game.exe",
+                "sha256": "6ca5cab77e702c787b4c14b3d3bf26bad43da606be6eed04ab0b9720120ae081",
+                "action": "block",
+                "label": "Trò chơi X"
+              }
+            ]
+          },
+          "web": {
+            "blocked_categories": [
+              "social",
+              "game",
+              "adult"
+            ],
+            "blocked_domains": [
+              "example.com"
+            ],
+            "allowed_domains": [],
+            "safesearch": true
+          }
+        },
+        "sig": "6bluAL/XEprRQKAE2K/D7jy4jj50jVJPnIb1ZNxxFqEGcci6Ri6Pn899vTHOHD0hgysaflyizBXMm9kGHwZcAA==",
+        "kid": "k1"
+      },
+      "expect": "reject_child"
+    },
+    {
+      "name": "older_version",
+      "envelope": {
+        "policy": {
+          "child_id": 1,
+          "version": 5,
+          "issued_at": "2026-12-09T03:00:00Z",
+          "time": {
+            "quota_weekday_min": 90,
+            "quota_weekend_min": 120,
+            "schedule": [
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000011111111111111111111111111000000",
+              "000000000000000000111111111111111111111111110000",
+              "000000000000000000111111111111111111111111110000"
+            ],
+            "warn_before_min": [
+              10,
+              5,
+              1
+            ],
+            "grace_sec": 60,
+            "idle_limit_sec": 300
+          },
+          "apps": {
+            "rules": [
+              {
+                "name": "game.exe",
+                "sha256": "6ca5cab77e702c787b4c14b3d3bf26bad43da606be6eed04ab0b9720120ae081",
+                "action": "block",
+                "label": "Trò chơi X"
+              }
+            ]
+          },
+          "web": {
+            "blocked_categories": [
+              "social",
+              "game",
+              "adult"
+            ],
+            "blocked_domains": [
+              "example.com"
+            ],
+            "allowed_domains": [],
+            "safesearch": true
+          }
+        },
+        "sig": "FaTIdessSlD2xjvev+lW32yiXzP59h5q4qgzFSx/ZNXIrpQs5ivK8rGpLznMYxM6/TIB7h2/ylJY2cHjAAMKBQ==",
+        "kid": "k1"
+      },
+      "expect": "reject_version"
+    }
+  ]
+}
