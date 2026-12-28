@@ -277,6 +277,112 @@ Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `404 not_fo
 
 ---
 
+> **Từ mục 4b trở đi: server đã chạy từ 28/12, agent chưa theo (việc cần sửa ở mục 4g, chờ Minh duyệt).**
+> Agent làm xong thì xóa dòng này và mục 4g.
+
+## 4b. Sự kiện theo lô (F3, D8)
+
+### `POST /api/v1/events/batch` (Bearer)
+
+Agent lưu sự kiện vào hàng đợi cục bộ, có mạng thì gửi tối đa **100** sự kiện mỗi lô, cũ trước mới sau.
+
+Gửi:
+```json
+{
+  "events": [
+    {
+      "event_id": "6f1c2a50-3b1e-4c55-9a0e-0d6f6a1b7c01",
+      "type": "app_stop",
+      "ts": "2026-12-28T12:30:00Z",
+      "subject": "game.exe",
+      "duration_sec": 1260,
+      "policy_version": 7
+    },
+    {
+      "event_id": "0b7e9d1c-52f4-4a6b-8f43-2f6c1d9e8a02",
+      "type": "clock_changed",
+      "ts": "2026-12-28T12:31:00Z",
+      "value": -10800
+    }
+  ]
+}
+```
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `event_id` | UUID | Khóa chống trùng, agent tạo một lần và giữ nguyên khi gửi lại |
+| `type` | str | Một trong các loại ở hai bảng dưới |
+| `ts` | ISO 8601 | Lúc xảy ra, tính theo **giờ tin cậy** (giờ server + đồng hồ đơn điệu), không lấy giờ Windows vì trẻ có thể chỉnh |
+| `subject` | str ≤ 253 hoặc `null` | Tên tệp thực thi chữ thường (`game.exe`) hoặc tên miền cấp hai (`example.com`). Không có đường dẫn, URL hay tiêu đề cửa sổ (NT2). Lỡ gửi tên miền con thì server tự rút về cấp hai |
+| `duration_sec` | int 0–86400 hoặc `null` | Chỉ `app_stop` có |
+| `policy_version` | int ≥ 0 hoặc `null` | Version luật đang áp lúc đó. Server đổi sang `policy_id` |
+| `value` | int hoặc `null` | Chỉ dùng cho sự kiện an ninh |
+
+Trường lạ bị bỏ, không lưu. Agent **không gửi** `device_id` và `child_id`. Server lấy từ token nên máy này không ghi được sự kiện cho máy khác.
+
+**Sự kiện hoạt động** → bảng `events`, đúng 7 trường của đề (`ts, device_id, child_id, type, subject, duration_sec, policy_id`):
+
+| `type` | Ai ghi | `subject` | Ghi khi nào |
+| --- | --- | --- | --- |
+| `app_start` | Agent | tên tệp | Ứng dụng có cửa sổ được mở trong phiên của trẻ |
+| `app_stop` | Agent | tên tệp | Ứng dụng đóng, phiên bị khóa, hoặc sang ngày mới. `duration_sec` = thời gian dùng thật, không tính lúc idle |
+| `domain_query` | Agent (DNS) | tên miền cấp hai | Tối đa 1 sự kiện / tên miền / 5 phút |
+| `blocked_app` | Agent | tên tệp | Mỗi lần chặn |
+| `blocked_domain` | Agent (DNS) | tên miền cấp hai | Tối đa 1 sự kiện / tên miền / 60 giây |
+| `quota_warning` | Agent | `null` | Mỗi mốc trong `warn_before_min` |
+| `locked` | Agent | `null` | Phiên bị khóa vì hết quota, ngoài lịch hoặc `lock_now` |
+| `unlock_request` | **Server** | ứng dụng hoặc miền trẻ báo chặn nhầm, hoặc `null` | Nhận một yêu cầu mới của trẻ |
+| `override_granted` | **Server** | `null` | Phụ huynh duyệt thêm giờ, hoặc tự gửi `add_minutes` / `unlock` |
+
+Hai loại cuối do server tự ghi để không bị đếm hai lần. Agent gửi lên thì bị từ chối (`bad_type`).
+
+**Sự kiện an ninh** → bảng `device_security_log`, tách khỏi `events` để giữ đúng lược đồ của đề:
+
+| `type` | `value` | Ghi khi nào |
+| --- | --- | --- |
+| `clock_changed` | Số giây giờ Windows lệch so với giờ tin cậy (âm = bị lùi) | Lệch quá 120 giây |
+| `tray_failure` | `null` | Tray hỏng 3 lần trong 120 giây (D7) |
+| `uninstalled` | `null` | Gỡ cài đặt hợp pháp bằng mật khẩu phụ huynh |
+
+Trả `200`:
+```json
+{
+  "accepted_ids": [
+    "6f1c2a50-3b1e-4c55-9a0e-0d6f6a1b7c01",
+    "0b7e9d1c-52f4-4a6b-8f43-2f6c1d9e8a02"
+  ],
+  "rejected": []
+}
+```
+Mỗi phần tử của `rejected` có dạng `{"event_id": "...", "reason": "bad_ts"}`.
+
+- **Chống trùng:** cặp (`device_id`, `event_id`) đã nhận thì server bỏ qua, nhưng **vẫn trả id trong `accepted_ids`**. Nhờ vậy khi phản hồi bị mất, agent gửi lại cũng không đếm hai lần. `event_id` lưu ở bảng riêng `event_receipts`, không nằm trong 7 trường.
+- **Một sự kiện sai không làm hỏng cả lô.** `reason` ∈ `bad_type | bad_subject | bad_ts | bad_duration | bad_value | too_old`. `bad_ts`: sai định dạng, thiếu múi giờ hoặc ở tương lai quá 5 phút. `too_old`: quá 90 ngày.
+- Agent xóa khỏi hàng đợi **cả** id trong `accepted_ids` **lẫn** `rejected`. Id không có trong cả hai thì giữ lại để gửi sau.
+- Lỗi cả lô (agent giữ nguyên hàng đợi): `401` (như mục 3), `422 invalid_request` (quá 100 sự kiện, hoặc `event_id` thiếu / không phải UUID), `429 rate_limited` (quá 120 lần / 10 phút / thiết bị).
+
+---
+
+## 4g. Việc cần chốt và cần sửa ở agent
+
+**Khác với bản dự kiến trong README nhánh `feature/tray-recovery`:**
+
+| Agent đang gửi | Hợp đồng này | Lý do |
+| --- | --- | --- |
+| `kind`, `occurred_at` | `type`, `ts` | Đúng tên trường của đề |
+| `detail` (object tự do) | `subject`, `duration_sec`, `value` | Object tự do dễ lọt dữ liệu ngoài phạm vi NT2 |
+| `session_blocked` | `locked` | Đúng 9 loại của đề |
+| `clock_changed` kèm `expected` | `clock_changed` kèm `value` là số giây lệch | Phụ huynh đọc được ngay lệch bao nhiêu |
+| `ts` lấy từ giờ Windows | Giờ tin cậy | Lùi đồng hồ sẽ làm sai cả báo cáo |
+| Chỉ xóa id trong `accepted_ids` | Xóa cả `rejected` | 50 sự kiện lỗi ở đầu hàng đợi sẽ chặn mọi sự kiện phía sau |
+| Chưa gửi `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning` | Có | Thiếu thì không có top 10 và số lần bị chặn |
+
+**Cần cả nhóm chốt:**
+
+1. **Ghi ứng dụng được phép đã mở?** README của agent chọn không lưu, nhưng đề bắt buộc có top 10 ứng dụng. Đề xuất: ghi `app_start` / `app_stop` như bảng 4b, đồng thời sửa màn hình "Ứng dụng này ghi nhận gì về em" và PRIVACY.md cho khớp.
+
+---
+
 ## 5. Vai trò của mỗi người trong hợp đồng này
 
 | Người | Việc |
@@ -305,3 +411,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 06/12 — chữ ký policy chạy thật: `GET /api/v1/policy`, bộ mẫu `docs/policy_signing_vectors.json`, lệnh `python -m server.signing init` (Thắng).
 - 07/12 — heartbeat chạy thật: ràng buộc trường, lệnh hết hạn sau 24 giờ, thêm `POST /api/v1/devices/{id}/commands` (Thắng).
 - 07/12 — đăng nhập phụ huynh F5 (mục 2b): bỏ chế độ tạm `OGK_DEV_PARENT_EMAIL`, thêm cookie phiên, CSRF, `GET /api/v1/me` (Thắng).
+- 28/12 — sự kiện theo lô (4b) chạy thật, việc agent cần sửa ở mục 4g (Thắng).

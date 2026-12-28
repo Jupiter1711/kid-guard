@@ -2,15 +2,17 @@
 
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from server import auth, devices, heartbeat, signing
+from server import auth, devices, events, heartbeat, signing
+from server.clock import iso_utc
 from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
 from server.db import get_db
 from server.models import Device, Parent
@@ -21,6 +23,8 @@ router = APIRouter(prefix="/api/v1")
 # Đoán mã ghép: tối đa 10 lần / 10 phút cho mỗi IP (kèm 32^8 ≈ 10^12 tổ hợp)
 enroll_limiter = RateLimiter(max_hits=10, window_sec=600)
 refresh_limiter = RateLimiter(max_hits=30, window_sec=600)
+# Đồng bộ của agent, tính theo thiết bị: bình thường khoảng 60 lần / 10 phút
+events_limiter = RateLimiter(max_hits=120, window_sec=600)
 
 
 class ApiError(Exception):
@@ -38,10 +42,6 @@ async def validation_error_handler(_request: Request, exc: RequestValidationErro
         {"error": "invalid_request", "detail": f"Dữ liệu gửi lên không hợp lệ: {fields}"},
         status_code=422,
     )
-
-
-def iso_utc(dt: datetime) -> str:
-    return dt.replace(microsecond=0).isoformat() + "Z"
 
 
 def client_ip(request: Request) -> str | None:
@@ -246,3 +246,25 @@ def create_command(
         db, device, body.type, body.value, parent.id, client_ip(request)
     )
     return {"id": heartbeat.command_id(cmd), "type": cmd.type, "value": cmd.value}
+
+
+# ---------- Sự kiện theo lô (phía agent) ----------
+
+
+def _with_uuid(event: dict) -> dict:
+    raw = event.get("event_id")
+    if not isinstance(raw, str):
+        raise ValueError("thiếu event_id")
+    UUID(raw)
+    return event
+
+
+class EventBatchIn(BaseModel):
+    events: list[Annotated[dict, AfterValidator(_with_uuid)]] = Field(max_length=events.BATCH_MAX)
+
+
+@router.post("/events/batch")
+def post_events(body: EventBatchIn, db: DB, device: CurrentDevice):
+    if not events_limiter.hit(device.id):
+        raise ApiError(429, "rate_limited", "Gửi quá nhanh, thử lại sau")
+    return events.ingest(db, device, body.events)

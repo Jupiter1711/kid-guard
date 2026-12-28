@@ -42,6 +42,7 @@ def client(db_session_factory, tmp_path, monkeypatch):
     for limiter in (
         api_v1.enroll_limiter,
         api_v1.refresh_limiter,
+        api_v1.events_limiter,
         web.login_limiter,
         web.register_limiter,
     ):
@@ -75,3 +76,16 @@ def two_families(db, client):
     db.commit()
     login_as(client, "a@example.test")
     return a, b
+
+
+def bearer(device):
+    return {"Authorization": f"Bearer {device['access_token']}"}
+
+
+@pytest.fixture
+def device(client, two_families):
+    """Máy của An (con của A), ghép đôi qua API thật."""
+    a, _ = two_families
+    code = client.post("/api/v1/pairing-codes", json={"child_id": a.children[0].id}).json()["code"]
+    body = {"code": code, "device_name": "PC-An", "fingerprint": "f" * 64}
+    return client.post("/api/v1/enroll", json=body).json()
