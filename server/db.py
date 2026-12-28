@@ -41,6 +41,11 @@ def init_db(bind=None):
     Base.metadata.create_all(bind or engine)
 
 
+def get_session_factory():
+    """Dependency cho WebSocket: kết nối mở rất lâu nên chỉ mượn phiên database khi cần."""
+    return SessionLocal
+
+
 def get_db():
     """Dependency cho FastAPI: mỗi request một phiên, xong thì đóng."""
     db = SessionLocal()

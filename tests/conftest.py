@@ -7,9 +7,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from server import api_v1, auth, crypto, legacy, web
-from server.db import get_db, init_db, make_engine
+from server.crud import save_policy
+from server.db import get_db, get_session_factory, init_db, make_engine
 from server.main import app
 from server.models import Child, Parent
+from server.seed import default_policy
 
 PASSWORDS = {"a@example.test": "mat-khau-cua-A-2026", "b@example.test": "mat-khau-cua-B-2026"}
 
@@ -48,6 +50,7 @@ def client(db_session_factory, tmp_path, monkeypatch):
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     monkeypatch.setattr(legacy, "DATA_FILE", tmp_path / "policy.json")
     # Argon2id tham số nhẹ cho test chạy nhanh; code thật dùng tham số mặc định
     monkeypatch.setattr(auth, "ph", PasswordHasher(time_cost=1, memory_cost=1024, parallelism=1))
@@ -102,6 +105,14 @@ def device(client, two_families):
     code = client.post("/api/v1/pairing-codes", json={"child_id": a.children[0].id}).json()["code"]
     body = {"code": code, "device_name": "PC-An", "fingerprint": "f" * 64}
     return client.post("/api/v1/enroll", json=body).json()
+
+
+@pytest.fixture
+def child(db, two_families):
+    """An, đã có luật mặc định (phiên bản 1)."""
+    child = two_families[0].children[0]
+    save_policy(db, child, default_policy(), None, None)
+    return child
 
 
 def text_of(response):

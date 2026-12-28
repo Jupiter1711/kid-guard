@@ -34,6 +34,9 @@ NOTICES = {
     "rejected": "Đã từ chối. Con sẽ thấy câu trả lời trong ít giây.",
     "already_decided": "Yêu cầu này đã được trả lời trước đó.",
     "bad_minutes": "Số phút phải từ 1 đến 240.",
+    "lock_now": "Đã gửi lệnh khóa máy.",
+    "unlock": "Đã gửi lệnh mở khóa.",
+    "add_minutes": "Đã cho thêm 15 phút.",
 }
 
 

@@ -34,6 +34,8 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 
 Lời nhắn của trẻ và phụ huynh được mã hóa AES-GCM. Trên Windows, server tự tạo khóa và cất bằng DPAPI (`server\data\data_key.dpapi`, chỉ tài khoản Windows đó mở được). Trên Linux hoặc khi chuyển máy, đặt biến môi trường `OGK_DATA_KEY` là 32 byte ngẫu nhiên dạng base64.
 
+Server chỉ chạy **1 tiến trình** (không thêm `--workers`), vì danh sách kết nối WebSocket nằm trong bộ nhớ.
+
 - Dashboard phụ huynh: http://127.0.0.1:8000
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy
@@ -46,7 +48,8 @@ Lời nhắn của trẻ và phụ huynh được mã hóa AES-GCM. Trên Window
 4. Bấm **Authorize**, dán `access_token` vào ô Bearer, gọi `POST /api/v1/heartbeat` và `GET /api/v1/policy`.
 5. Muốn gọi API ghi của phụ huynh trên `/docs` (vd. `POST /api/v1/devices/{device_id}/commands` với `{"type": "add_minutes", "value": 15}`): gọi `GET /api/v1/me`, chép `csrf_token`, bấm **Authorize** và dán vào ô `X-CSRF-Token`.
 6. Gọi `POST /api/v1/child-requests/sync` bằng token của máy để giả làm trẻ xin thêm giờ, rồi trả lời ngay trên trang chính.
-7. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
+7. Bấm **Cấu hình luật** để đổi quota, lịch tuần, ứng dụng và trang web bị chặn. Mỗi lần lưu tạo một phiên bản luật mới.
+8. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
 
 ## Chạy agent trong máy ảo
 

@@ -33,7 +33,7 @@
     <label for="minutes-{{ r.request_id }}">Cho thêm (phút)</label>
     <input id="minutes-{{ r.request_id }}" name="minutes" type="number" inputmode="numeric" min="1" max="240" value="{{ r.minutes }}">
     {% else %}
-    <p class="muted">Muốn mở trang hoặc ứng dụng này thì sửa luật trước, rồi bấm Đồng ý.</p>
+    <p class="muted">Muốn mở trang hoặc ứng dụng này thì <a href="/children/{{ r.child_id }}/rules">sửa luật</a> trước, rồi bấm Đồng ý.</p>
     {% endif %}
     <label for="message-{{ r.request_id }}">Lời nhắn cho con (không bắt buộc)</label>
     <input id="message-{{ r.request_id }}" name="message" maxlength="300">
@@ -50,6 +50,9 @@
   <div class="card">
     <b>{{ item.child.name }}</b>{% if item.child.birth_year %} · sinh {{ item.child.birth_year }}{% endif %}
     <div class="muted">Luật phiên bản {{ item.policy.version if item.policy else 0 }}</div>
+    <div class="actions">
+      <a class="button small" href="/children/{{ item.child.id }}/rules">Cấu hình luật</a>
+    </div>
     {% for d in item.devices %}
     <div class="card">
       <div class="row">
@@ -64,6 +67,12 @@
           <button type="submit" class="small danger quiet">Gỡ</button>
         </form>
       </div>
+      <form method="post" action="/devices/{{ d.device.id }}/commands" class="actions">
+        {{ csrf() }}
+        <button type="submit" class="small danger" name="type" value="lock_now">Khóa ngay</button>
+        <button type="submit" class="small quiet" name="type" value="unlock">Mở khóa</button>
+        <button type="submit" class="small quiet" name="type" value="add_minutes">Thêm 15 phút</button>
+      </form>
     </div>
     {% else %}
     <p class="muted">Chưa ghép máy nào.</p>

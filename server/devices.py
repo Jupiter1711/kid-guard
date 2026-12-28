@@ -12,6 +12,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from server.models import AuditLog, Child, Device, DeviceToken, PairingCode, utcnow
+from server.realtime import hub
 from server.security import (
     new_device_id,
     new_pairing_code,
@@ -135,6 +136,8 @@ def enroll_device(
     # Ghép đôi là thời điểm ghi nhận sự đồng ý của cha mẹ (Nghị định 13/2023)
     _audit(db, "device.enroll", child_id=device.child_id, ip=ip, new=device.id)
     db.commit()
+    for old in old_devices:
+        hub.kick(old.id, "revoked")
     return tokens
 
 
@@ -193,3 +196,4 @@ def revoke_device(db: Session, device: Device, parent_id: int, ip: str | None):
     _revoke_all_tokens(db, device.id, now)
     _audit(db, "device.revoke", parent_id, device.child_id, ip, old=device.id)
     db.commit()
+    hub.kick(device.id, "revoked")
