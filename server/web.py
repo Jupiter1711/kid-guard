@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
-from server import auth, child_requests, devices, legacy, reports
+from server import auth, child_requests, devices, legacy, reports, two_factor
 from server.clock import to_vn
 from server.crud import (
     get_child_of_parent,
@@ -52,6 +52,13 @@ def set_session_cookie(request: Request, response: Response, token: str) -> None
     )
 
 
+def start_session(request: Request, db: Session, parent: Parent, ip: str) -> RedirectResponse:
+    token, _ = auth.create_session(db, parent, ip)
+    response = RedirectResponse("/", status_code=303)
+    set_session_cookie(request, response, token)
+    return response
+
+
 # ---------- Đăng nhập / đăng ký / đăng xuất ----------
 
 
@@ -80,9 +87,46 @@ def login(
         ctx["error"] = e.message
         status = 423 if e.code == "locked" else 401
         return templates.TemplateResponse(request, "login.html", ctx, status_code=status)
-    token, _ = auth.create_session(db, parent, ip)
-    response = RedirectResponse("/", status_code=303)
-    set_session_cookie(request, response, token)
+    if not parent.totp_secret:
+        return start_session(request, db, parent, ip)
+    response = RedirectResponse("/login/code", status_code=303)
+    response.set_cookie(
+        two_factor.TICKET_COOKIE,
+        two_factor.new_ticket(parent),
+        max_age=two_factor.TICKET_TTL_SEC,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path="/login",
+    )
+    return response
+
+
+@router.get("/login/code")
+def login_code_page(request: Request, db: DB):
+    if two_factor.ticket_owner(db, request.cookies.get(two_factor.TICKET_COOKIE)) is None:
+        return to_login()
+    return templates.TemplateResponse(request, "login_code.html", {"error": None})
+
+
+@router.post("/login/code")
+def login_code(request: Request, db: DB, code: Annotated[str, Form(max_length=20)] = ""):
+    ip = client_ip(request)
+    parent = two_factor.ticket_owner(db, request.cookies.get(two_factor.TICKET_COOKIE))
+    if parent is None:
+        ctx = {"email": "", "error": "Đã quá 5 phút, hãy đăng nhập lại từ đầu."}
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
+    if not login_limiter.hit(ip):
+        ctx = {"error": "Thử đăng nhập quá nhiều lần từ máy này, đợi 15 phút."}
+        return templates.TemplateResponse(request, "login_code.html", ctx, status_code=429)
+    try:
+        two_factor.check_code(db, parent, code, ip)
+    except auth.AuthError as e:
+        status = 423 if e.code == "locked" else 401
+        ctx = {"error": e.message}
+        return templates.TemplateResponse(request, "login_code.html", ctx, status_code=status)
+    response = start_session(request, db, parent, ip)
+    response.delete_cookie(two_factor.TICKET_COOKIE, path="/login")
     return response
 
 
@@ -112,10 +156,7 @@ def register(
     except auth.AuthError as e:
         ctx["error"] = e.message
         return templates.TemplateResponse(request, "register.html", ctx, status_code=400)
-    token, _ = auth.create_session(db, parent, ip)
-    response = RedirectResponse("/", status_code=303)
-    set_session_cookie(request, response, token)
-    return response
+    return start_session(request, db, parent, ip)
 
 
 @router.post("/logout")

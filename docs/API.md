@@ -151,12 +151,15 @@ Các API ghi "cần đăng nhập" dùng **cookie phiên** do trang web đặt k
 | Đường dẫn | Việc |
 | --- | --- |
 | `GET/POST /login` | Trang đăng nhập (email + mật khẩu) |
+| `GET/POST /login/code` | Bước nhập mã 6 số, chỉ khi tài khoản bật đăng nhập hai bước |
+| `GET /account/two-factor` | Trang bật và tắt đăng nhập hai bước |
 | `GET/POST /register` | Tạo tài khoản, mật khẩu ≥ 10 ký tự |
 | `POST /logout` | Đăng xuất: **xóa phiên phía server** rồi xóa cookie |
 | `GET /api/v1/me` | `{"parent_id", "email", "csrf_token"}` của phụ huynh đang đăng nhập |
 
 - Cookie `ogk_session`: `HttpOnly`, `SameSite=Lax`, hạn 12 giờ, có `Secure` khi chạy HTTPS (Sprint 2 bật TLS). Server chỉ lưu bản băm của cookie.
 - Mật khẩu băm **Argon2id**. Sai 5 lần liên tiếp → tài khoản khóa 15 phút (`423`). Mỗi IP tối đa 20 lần đăng nhập / 15 phút (`429`).
+- **Đăng nhập hai bước** (TOTP, RFC 6238, phụ huynh tự chọn bật): đúng mật khẩu thì chưa có `ogk_session`, chỉ có cookie `ogk_login` hạn 5 phút để vào `/login/code`. Mã đổi mỗi 30 giây, nhận lệch một mã trước hoặc sau, mỗi mã dùng một lần. Mã sai cộng chung bộ đếm 5 lần với mật khẩu sai.
 - **CSRF:** mọi request ghi (`POST/PUT/PATCH/DELETE`) của phụ huynh phải gửi header `X-CSRF-Token` = `csrf_token` lấy từ `GET /api/v1/me`. Thiếu hoặc sai → `403 csrf_failed`. Form trên dashboard gửi sẵn trường ẩn `csrf_token`.
 - Chưa đăng nhập hoặc phiên hết hạn → `401 not_authenticated` (API) hoặc chuyển về `/login` (trang web).
 
@@ -563,3 +566,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 28/12 — WebSocket lệnh khẩn (4d) chạy thật (Thắng).
 - 28/12 — trang cho trẻ xem (4e) chạy thật (Thắng).
 - 28/12 — TLS (4f), xóa dữ liệu quá 90 ngày, lệnh `wipe_data` (Thắng).
+- 28/12 — đăng nhập hai bước cho phụ huynh (2b). API của agent không đổi (Thắng).

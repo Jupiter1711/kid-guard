@@ -139,7 +139,7 @@ Trạng thái mới nhất của máy, mỗi máy một dòng, ghi đè mỗi 60
 
 #### `audit_log`
 
-Nhật ký thay đổi: ai, lúc nào, từ đâu, giá trị cũ và mới. Các dòng về đăng nhập và về admin (đặt admin, mở khóa, xóa tài khoản) chưa hiện trên trang nào. Khi admin mở khóa hoặc xóa một tài khoản, `old_value` giữ email của tài khoản đó 90 ngày để biết admin đã làm gì với ai.
+Nhật ký thay đổi: ai, lúc nào, từ đâu, giá trị cũ và mới. Các dòng về đăng nhập và về admin (đặt admin, mở khóa, tắt đăng nhập hai bước, xóa tài khoản) chưa hiện trên trang nào. Khi admin làm một trong ba việc sau với một tài khoản, `old_value` giữ email của tài khoản đó 90 ngày để biết admin đã làm gì với ai.
 
 | Trường | Mục đích | Lưu | Ai xem được |
 | --- | --- | --- | --- |
@@ -154,7 +154,7 @@ Nhật ký thay đổi: ai, lúc nào, từ đâu, giá trị cũ và mới. Cá
 
 ### 3.3. Tài khoản, máy và đăng nhập
 
-Mọi mã bí mật chỉ lưu bản băm, không lưu bản gốc.
+Mọi mã bí mật chỉ lưu bản băm, không lưu bản gốc. Riêng khóa đăng nhập hai bước thì mã hóa, vì server cần đọc lại nó để tính mã 6 số.
 
 #### `parents`
 
@@ -166,6 +166,8 @@ Mọi mã bí mật chỉ lưu bản băm, không lưu bản gốc.
 | `role` | Phân quyền: phụ huynh hay admin | Theo tài khoản | Admin |
 | `failed_logins` | Đếm số lần sai để khóa tạm | Theo tài khoản | Không hiện cho ai |
 | `locked_until` | Khóa 15 phút sau 5 lần sai | Theo tài khoản | Admin |
+| `totp_secret` | Kiểm tra mã 6 số khi đăng nhập hai bước, mã hóa AES-GCM. Trống là chưa bật | Đến khi tắt hai bước | Phụ huynh, chỉ lúc bật. Admin chỉ thấy đang bật hay tắt |
+| `totp_last_step` | Mã đã dùng thì không dùng lại được | Đến khi tắt hai bước | Không hiện cho ai |
 | `created_at` | Đối chiếu khi có sự cố tài khoản | Theo tài khoản | Admin |
 
 #### `children`
@@ -248,7 +250,8 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 ## 5. Bảo vệ dữ liệu
 
 - Mật khẩu băm Argon2id. Token, mã ghép và phiên chỉ lưu bản băm SHA-256.
-- Lời nhắn của trẻ và phụ huynh mã hóa AES-GCM, khóa cất bằng DPAPI hoặc biến môi trường.
+- Phụ huynh có thể bật đăng nhập hai bước: cần thêm mã trên điện thoại ngoài mật khẩu.
+- Lời nhắn của trẻ, của phụ huynh và khóa đăng nhập hai bước mã hóa AES-GCM, khóa cất bằng DPAPI hoặc biến môi trường.
 - Server hỗ trợ TLS 1.2 trở lên. Luật gửi xuống máy của trẻ có chữ ký Ed25519.
 - Mọi truy vấn lọc theo phụ huynh đang đăng nhập, đoán mã số của nhà khác cũng không xem được. Admin cũng bị lọc như vậy.
 

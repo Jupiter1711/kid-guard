@@ -1,4 +1,4 @@
-"""Trang /admin: mở khóa đăng nhập và xóa tài khoản phụ huynh.
+"""Trang /admin: mở khóa đăng nhập, tắt đăng nhập hai bước và xóa tài khoản phụ huynh.
 
 require_admin gắn ở router nên mọi đường dẫn trong tệp này đều được kiểm trước tiên.
 """
@@ -25,11 +25,13 @@ router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 
 NOTICES = {
     "unlocked": "Đã mở khóa đăng nhập.",
+    "two_factor_off": "Đã tắt đăng nhập hai bước. Người đó đăng nhập bằng mật khẩu rồi nên bật lại.",
     "deleted": "Đã xóa tài khoản và toàn bộ dữ liệu của gia đình đó.",
 }
 ERRORS = {
     "wrong_email": "Email gõ lại không khớp nên chưa xóa gì.",
     "self_delete": "Bạn không thể tự xóa tài khoản của mình.",
+    "self_reset": "Với tài khoản của bạn, hãy tắt ở trang Đăng nhập hai bước.",
 }
 
 
@@ -64,6 +66,14 @@ def accounts_page(request: Request, db: DB, session: Reader, notice: str = ""):
 def unlock_login(request: Request, db: DB, session: Writer, account: Target):
     admin.unlock_login(db, account, session.parent_id, client_ip(request))
     return back_to_list("unlocked")
+
+
+@router.post("/accounts/{account_id}/reset-two-factor")
+def reset_two_factor(request: Request, db: DB, session: Writer, account: Target):
+    if account.id == session.parent_id:  # trang của mình còn hỏi mật khẩu và mã
+        return back_to_list("self_reset")
+    admin.reset_two_factor(db, account, session.parent_id, client_ip(request))
+    return back_to_list("two_factor_off")
 
 
 @router.post("/accounts/{account_id}/delete")

@@ -74,12 +74,13 @@ def test_other_roles_get_404_everywhere(client, db, boss, device, two_families, 
     assert (page.status_code, page.text) == (404, missing.text)
     for target in (a, b):
         assert post(client, target, "unlock").status_code == 404
+        assert post(client, target, "reset-two-factor").status_code == 404
         assert post(client, target, "delete", confirm_email=target.email).status_code == 404
     assert db.query(Parent).count() == 2
     assert db.query(AuditLog).filter(AuditLog.action.in_(ADMIN_WRITES)).count() == 0
 
 
-ADMIN_WRITES = ("admin.unlock_login", "admin.delete_account")
+ADMIN_WRITES = ("admin.unlock_login", "admin.reset_two_factor", "admin.delete_account")
 
 
 def test_parent_has_no_link_to_admin_page(client, two_families):
@@ -109,7 +110,7 @@ def test_admin_page_shows_counts_but_no_child_data(client, db, boss, two_familie
     assert f"Tạo ngày {created} · 1 con · 0 máy" in page  # nhà B
     for private in (">An<", "Bình", "Cúc", "PC-An", "game.exe", "Em làm nốt bài tập"):
         assert private not in page
-    assert not {"name", "password_hash"} & set(admin.list_accounts(db)[0]._fields)
+    assert not {"name", "password_hash", "totp_secret"} & set(admin.list_accounts(db)[0]._fields)
 
 
 # ---------- Thao tác ghi ----------

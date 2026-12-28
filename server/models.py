@@ -27,6 +27,8 @@ class Parent(Base):
     role: Mapped[str] = mapped_column(String(16), default="parent")  # parent | admin
     failed_logins: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None]
+    totp_secret: Mapped[str | None] = mapped_column(String(255))  # AES-GCM, NULL là chưa bật
+    totp_last_step: Mapped[int] = mapped_column(default=0)  # mã đã dùng không dùng lại được
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     children: Mapped[list["Child"]] = relationship(

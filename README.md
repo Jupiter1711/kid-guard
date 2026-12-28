@@ -91,7 +91,7 @@ Có ba vai trò:
 | --- | --- |
 | Phụ huynh (`parent`) | Quản lý con của mình |
 | Trẻ (`child-view`) | Chỉ xem trang của mình, mở từ biểu tượng OpenGuard |
-| Admin (`admin`) | Như phụ huynh, thêm trang `/admin` để mở khóa đăng nhập và xóa tài khoản. Không xem được dữ liệu của trẻ nhà khác |
+| Admin (`admin`) | Như phụ huynh, thêm trang `/admin` để mở khóa đăng nhập, tắt đăng nhập hai bước cho người mất điện thoại và xóa tài khoản. Không xem được dữ liệu của trẻ nhà khác |
 
 Trên web không có chỗ nào đổi vai trò. Muốn đặt admin thì đăng ký tài khoản như bình thường, rồi chạy trên máy có server:
 
@@ -100,6 +100,16 @@ python -m server.admin email-da-dang-ky@example.com
 ```
 
 Đăng nhập tài khoản đó và bấm **Quản trị tài khoản** ở trang chính. Người không phải admin mở `/admin` sẽ nhận 404.
+
+## Đăng nhập hai bước
+
+Không bắt buộc, mỗi phụ huynh tự bật ở dòng **Đăng nhập hai bước** trên trang chính. Cần một ứng dụng xác thực trên điện thoại, ví dụ Google Authenticator. Giờ trên điện thoại và trên server không được lệch quá 30 giây.
+
+Mất điện thoại thì nhờ admin tắt giúp ở trang `/admin`. Nếu chính admin duy nhất mất điện thoại, chạy trên máy có server:
+
+```
+python -m server.admin --tat-hai-buoc email-cua-admin@example.com
+```
 
 ## Chạy agent trong máy ảo
 

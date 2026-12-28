@@ -8,7 +8,7 @@
       <button type="submit" class="link">Đăng xuất</button>
     </form>
   </div>
-  <p class="muted">{{ parent.email }}{% if parent.role == "admin" %} · <a href="/admin">Quản trị tài khoản</a>{% endif %}</p>
+  <p class="muted">{{ parent.email }} · <a href="/account/two-factor">Đăng nhập hai bước: {{ "bật" if parent.totp_secret else "tắt" }}</a>{% if parent.role == "admin" %} · <a href="/admin">Quản trị tài khoản</a>{% endif %}</p>
   {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
   {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
 
