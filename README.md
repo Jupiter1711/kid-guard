@@ -66,6 +66,24 @@ Lệnh `init` xuất `agent\server_tls.pem` để agent ghim. Agent hiện chưa
 7. Bấm **Cấu hình luật** để đổi quota, lịch tuần, ứng dụng và trang web bị chặn. Mỗi lần lưu tạo một phiên bản luật mới, xem lại ở **Nhật ký thay đổi**.
 8. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
 
+## Tài khoản admin
+
+Có ba vai trò:
+
+| Vai trò | Làm được gì |
+| --- | --- |
+| Phụ huynh (`parent`) | Quản lý con của mình |
+| Trẻ (`child-view`) | Chỉ xem trang của mình, mở từ biểu tượng OpenGuard |
+| Admin (`admin`) | Như phụ huynh, thêm trang `/admin` để mở khóa đăng nhập và xóa tài khoản. Không xem được dữ liệu của trẻ nhà khác |
+
+Trên web không có chỗ nào đổi vai trò. Muốn đặt admin thì đăng ký tài khoản như bình thường, rồi chạy trên máy có server:
+
+```
+python -m server.admin email-da-dang-ky@example.com
+```
+
+Đăng nhập tài khoản đó và bấm **Quản trị tài khoản** ở trang chính. Người không phải admin mở `/admin` sẽ nhận 404.
+
 ## Chạy agent trong máy ảo
 
 Agent hiện là script Python chạy bằng tài khoản của trẻ (`be`), chưa phải Windows Service. Không cần cài thêm thư viện.

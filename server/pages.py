@@ -36,6 +36,7 @@ def short_duration(seconds: int) -> str:
 templates.env.filters["duration"] = duration_text
 templates.env.filters["short_duration"] = short_duration
 templates.env.filters["vn_time"] = lambda dt: f"{to_vn(dt):%H:%M %d/%m}"
+templates.env.filters["vn_date"] = lambda dt: f"{to_vn(dt):%d/%m/%Y}"
 templates.env.filters["state_text"] = lambda state: STATES.get(state, state)
 
 
