@@ -1,18 +1,20 @@
 import ctypes
+import http.client
 import json
 import os
 import threading
 import time
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 
 if __package__:
     from .heartbeat import apply_commands
     from .time_policy import VIETNAM, TimePolicy
+    from .transport import connection
 else:
     from heartbeat import apply_commands
     from time_policy import VIETNAM, TimePolicy
+    from transport import connection
 
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
@@ -66,9 +68,15 @@ def save_state(state, path=STATE_FILE):
 
 
 def fetch_policy():
-    # SERVER comes from our own config (http/https only); replaced by the pinned TLS client in G2
-    with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:  # noqa: S310
-        return json.loads(response.read().decode("utf-8"))
+    conn = connection(SERVER)
+    try:
+        conn.request("GET", "/policy")
+        response = conn.getresponse()
+        if response.status != 200:
+            raise OSError(response.status)
+        return json.loads(response.read(1048576))
+    finally:
+        conn.close()
 
 
 def format_time(seconds):
@@ -106,7 +114,7 @@ class Controller:
                 time_policy = TimePolicy.from_policy(policy)
                 self.latest_policy = policy, time_policy
                 self.online = True
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):
                 self.online = False
             self.stop.wait(POLL_SECONDS)
 

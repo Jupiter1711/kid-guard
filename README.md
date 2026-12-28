@@ -123,3 +123,9 @@ python recovery.py
 ```
 
 Nếu SQLite vẫn bận sau 4 lần thử, chạy lại lệnh khi cơ sở dữ liệu hết bận. Lệnh yêu cầu bật lại giám sát và gửi lại heartbeat, không tự cấp phút hay gỡ khóa chờ luật. Nếu chưa có phiên trẻ, khay sẽ mở khi trẻ đăng nhập. Khi nâng cấp cài đặt cũ, chạy lại `python register_tray.py` bằng quyền quản trị từ thư mục cài để thay thế khay bị treo khi tác vụ chạy lại.
+
+### Ghim TLS cho Windows Agent
+
+Với HTTPS, lấy đúng **chứng chỉ máy chủ** dạng PEM (một chứng chỉ lá, không kèm khóa riêng) qua kênh quản trị tin cậy. Đối chiếu SHA-256 với người vận hành server bằng `openssl x509 -in server_tls.pem -noout -fingerprint -sha256`. Chép vào thư mục cài Agent cạnh `device.py` trước khi ghép. Windows phải tin cậy CA và hostname phải khớp. File này độc lập với `server_pub.pem` dùng xác minh luật.
+
+Khi đổi chứng chỉ, Agent từ chối kết nối trước khi gửi mã ghép, token hoặc dữ liệu. Agent vẫn áp dụng luật đã lưu. Quản trị viên xác minh và thay file PEM, Agent đọc lại ở kết nối tiếp theo. Không tự tải pin từ server. Khi có file pin, HTTP demo cũng bị từ chối. DNS proxy riêng do nhóm DNS quản lý.

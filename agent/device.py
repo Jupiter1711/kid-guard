@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from queue import SimpleQueue
-from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -22,10 +21,12 @@ if __package__:
     from .cache import Store, is_busy
     from .heartbeat import parse_response
     from .time_policy import TimePolicy
+    from .transport import connection
 else:
     from cache import Store, is_busy
     from heartbeat import parse_response
     from time_policy import TimePolicy
+    from transport import connection
 
 DATABASE = Path(os.environ.get("ProgramData", ".")) / "OpenGuardKids" / "agent.db"
 KEY = Path(__file__).with_name("server_pub.pem")
@@ -52,14 +53,7 @@ class Unauthorized(OSError):
 
 
 def request(server, path, body=None, token=None):
-    address = urlsplit(server)
-    if address.scheme == "https":
-        transport = http.client.HTTPSConnection
-    elif address.scheme == "http" and address.hostname in {"127.0.0.1", "10.0.2.2", "localhost"}:
-        transport = http.client.HTTPConnection
-    else:
-        raise ValueError("Cần HTTPS ngoài môi trường demo")
-    conn = transport(address.hostname, address.port, timeout=5)
+    conn = connection(server)
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
