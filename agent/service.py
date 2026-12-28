@@ -109,8 +109,12 @@ def update_apps(started, running, now, writes, *, ended_at=None):
 
 def monitor_apps(controller, writes, device):
     started = {}
+    generation = writes.generation
     last_tick = last_time = None
     while not controller.stop.wait(1):
+        if generation != writes.generation:
+            generation = writes.generation
+            started.clear()
         child = active_child()
         policy = controller.policy
         apps = policy.get("apps")
@@ -129,11 +133,14 @@ def monitor_apps(controller, writes, device):
                 )
 
             for name, message in enforce(child[0], rules, current, running):
-                if not controller.paused.is_set():
-                    writes.blocks.append((controller.day, message))
-                    if collecting:
-                        writes.event("blocked_app", {"name": name})
-                controller.app_notice = (time.monotonic() + 6, message)
+                with writes.activity_lock:
+                    if generation != writes.generation:
+                        continue
+                    if not controller.paused.is_set():
+                        writes.blocks.append((controller.day, message))
+                        if collecting:
+                            writes.event("blocked_app", {"name": name})
+                    controller.app_notice = (time.monotonic() + 6, message)
             if controller.policy is not policy and not controller.paused.is_set():
                 continue
             idle_limit = controller.time_policy.idle_limit_seconds
@@ -144,23 +151,32 @@ def monitor_apps(controller, writes, device):
             )
             if running is not None and (not current() or (idle_limit and idle)):
                 running = set()
-        if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
-            started.clear()
-        else:
-            tick = time.monotonic()
-            now = writes.event_time
-            # End the previous interval before sleep or midnight, on its own report day.
-            if (
-                started
-                and last_time
-                and now
-                and (tick - last_tick > 5 or last_time.date() != now.date())
-            ):
-                update_apps(started, set(), last_tick, writes, ended_at=last_time)
-            last_tick, last_time = tick, now
-            update_apps(started, running, tick, writes)
-    if started and not controller.paused.is_set() and not device.tokens.get("revoked"):
-        update_apps(started, set(), time.monotonic(), writes)
+        with writes.activity_lock:
+            if generation != writes.generation:
+                continue
+            if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
+                started.clear()
+            else:
+                tick = time.monotonic()
+                now = writes.event_time
+                # End the previous interval before sleep or midnight, on its own report day.
+                if (
+                    started
+                    and last_time
+                    and now
+                    and (tick - last_tick > 5 or last_time.date() != now.date())
+                ):
+                    update_apps(started, set(), last_tick, writes, ended_at=last_time)
+                last_tick, last_time = tick, now
+                update_apps(started, running, tick, writes)
+    with writes.activity_lock:
+        if (
+            generation == writes.generation
+            and started
+            and not controller.paused.is_set()
+            and not device.tokens.get("revoked")
+        ):
+            update_apps(started, set(), time.monotonic(), writes)
 
 
 def restart_tray():
@@ -183,6 +199,9 @@ class PendingWrites:
 
     def __init__(self, store):
         self.store = store
+        self.activity_lock = threading.Lock()
+        self.generation = 0
+        self.wiping = False
         self.events = deque()
         self.event_time = None
         self.blocks = deque()
@@ -192,8 +211,19 @@ class PendingWrites:
     def event(self, kind, detail, *, when=None):
         self.events.append(self.store.make_event(kind, detail, when or self.event_time))
 
+    def discard_activity(self):
+        with self.activity_lock:
+            self.generation += 1
+            self.events.clear()
+            self.blocks.clear()
+            self.wiping = True
+
     def flush(self):
         try:
+            if self.wiping:
+                self.store.wipe_activity(self.settings["usage"])
+                del self.settings["usage"]
+                self.wiping = False
             if self.pause_change is not None:
                 self.store.set_paused(self.pause_change)
                 self.pause_change = None
@@ -298,6 +328,9 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
                 if device and not watch.paused:
                     for _ in controller.warned - warned:
                         writes.event("quota_warning", {})
+            if controller.commands.pop("wipe_pending", False):
+                writes.discard_activity()
+                controller.app_notice = (0, "")
             if commands or confirmed:
                 writes.settings["usage"] = controller.snapshot()
                 ack_pending = bool(controller.commands.get("acks"))

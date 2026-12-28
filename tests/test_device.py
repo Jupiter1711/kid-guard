@@ -79,6 +79,8 @@ def test_paused_device_only_sends_alert_and_explicit_requests(tmp_path):
     from uuid import uuid4
 
     agent = device.Device.__new__(device.Device)
+    agent.wipe_lock = threading.Lock()
+    agent.pending_wipes = set()
     agent.store = device.Store(tmp_path / "db")
     agent.store.event("session_blocked", {})
     agent.store.event("tray_failure", {})
@@ -109,6 +111,8 @@ def test_pause_during_refresh_prevents_activity_retry(monkeypatch, path, body):
     agent.server = "https://example.test"
     agent.store = Mock()
     agent.tokens = {"device_id": "dev", "child_id": 1, "access_token": "a", "refresh_token": "b"}
+    agent.wipe_lock = threading.Lock()
+    agent.pending_wipes = set()
     agent.paused = threading.Event()
 
     def respond(server, url, *args):
@@ -123,3 +127,52 @@ def test_pause_during_refresh_prevents_activity_retry(monkeypatch, path, body):
         agent.send(path, body)
     assert send.call_count == 2
     assert agent.tokens["access_token"] == "new"
+
+
+def test_received_wipe_blocks_upload_until_durable(tmp_path):
+    import threading
+    from queue import SimpleQueue
+
+    agent = device.Device.__new__(device.Device)
+    agent.store = device.Store(tmp_path / "db")
+    agent.wipe_lock = threading.Lock()
+    agent.pending_wipes = set()
+    agent.inbox = SimpleQueue()
+    agent.receive(
+        {"server_time": "2026-12-28T12:00:00Z", "commands": [{"id": "w", "type": "wipe_data"}]}
+    )
+    assert not agent.can_upload()
+    with pytest.raises(InterruptedError):
+        agent.authorized_request("/child-requests/sync", {})
+    agent.store.wipe_activity({"commands": {"seen": ["w"]}})
+    assert agent.can_upload()
+
+
+def test_wipe_during_token_rotation_blocks_retry(monkeypatch):
+    import threading
+    from queue import SimpleQueue
+
+    agent = device.Device.__new__(device.Device)
+    agent.wipe_lock = threading.Lock()
+    agent.pending_wipes = set()
+    agent.inbox = SimpleQueue()
+    agent.store = Mock()
+    agent.server = "https://example.test"
+    agent.tokens = {"device_id": "dev", "child_id": 1, "access_token": "a", "refresh_token": "b"}
+
+    def respond(server, path, *args):
+        if path == "/token/refresh":
+            agent.receive(
+                {
+                    "server_time": "2026-12-28T12:00:00Z",
+                    "commands": [{"id": "w", "type": "wipe_data"}],
+                }
+            )
+            return dict(agent.tokens, access_token="new")
+        raise device.Unauthorized("token_expired")
+
+    send = Mock(side_effect=respond)
+    monkeypatch.setattr(device, "request", send)
+    with pytest.raises(InterruptedError):
+        agent.send("/child-requests/sync", {"requests": []})
+    assert send.call_count == 2

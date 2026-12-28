@@ -90,6 +90,8 @@ class Device:
         self.tokens_dirty = False
 
     def __init__(self, store):
+        self.wipe_lock = threading.Lock()
+        self.pending_wipes = set()
         self.wake = threading.Event()
         self.ack_due = threading.Event()
         self.inbox = SimpleQueue()
@@ -114,6 +116,10 @@ class Device:
                 path == "/events/batch" and any(e["type"] != "tray_failure" for e in body["events"])
             ):
                 raise InterruptedError("D7: paused activity transmission")
+        if path in ("/events/batch", "/child-requests/sync"):
+            with self.wipe_lock:
+                if self.pending_wipes:
+                    raise InterruptedError("Wipe awaiting local commit")
         if path == "/policy":
             headers = {}
             result = request(
@@ -176,7 +182,21 @@ class Device:
 
     def receive(self, payload, confirmed=()):
         when, commands = parse_response(payload)
+        for command in commands:
+            key = command.get("id")
+            if command.get("type") == "wipe_data" and isinstance(key, str) and key:
+                with self.wipe_lock:
+                    self.pending_wipes.add(key)
         self.inbox.put((when, time.monotonic(), commands, confirmed))
+
+    def can_upload(self):
+        with self.wipe_lock:
+            if not self.pending_wipes:
+                return True
+        seen = self.store.get("usage", {}).get("commands", {}).get("seen", [])
+        with self.wipe_lock:
+            self.pending_wipes.difference_update(seen)
+            return not self.pending_wipes
 
     def run(self, controller):
         listener = threading.Thread(target=listen, args=(self, controller.stop), daemon=True)
@@ -227,7 +247,8 @@ class Device:
                     self.store.sync_requests,
                 ):
                     try:
-                        sync(self.send)
+                        if self.can_upload():
+                            sync(self.send)
                     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                         controller.online = False
             except sqlite3.Error as exc:
