@@ -59,7 +59,7 @@ Mỗi lần phụ huynh lưu, `version` tăng 1.
 | `schedule` | 7 chuỗi × 48 ký tự | Ma trận 7×48. Chuỗi 0 = **thứ Hai**, chuỗi 6 = Chủ nhật. Ký tự thứ `i` là khung `i*30` phút tính từ 00:00 (giờ VN). `1` = được dùng, `0` = khóa |
 | `warn_before_min` | list[int] | Cảnh báo trước khi hết giờ |
 | `grace_sec` | int | Thời gian ân hạn để lưu bài |
-| `idle_limit_sec` | int | Không thao tác quá chừng này thì ngừng đếm |
+| `idle_limit_sec` | int | Ngưỡng dương: dừng đếm khi idle đạt ngưỡng. Giá trị 0: đếm suốt thời gian phiên mở khóa. Mặc định 300 giây |
 
 Máy bị khóa khi **hết quota HOẶC** đang ở khung `0` của lịch.
 
@@ -544,9 +544,9 @@ Agent (`agent/agent.py`) và DNS proxy (`agent/dns_proxy.py`) trong bộ khung �
 
 | Đường dẫn | Việc |
 | --- | --- |
-| `GET /policy` | Trả `{"version", "quota_minutes", "blocked_domains"}`. Agent hỏi mỗi 10 giây |
+| `GET /policy` | Trả policy hiện có, gồm dạng demo hoặc dạng có `time` và/hoặc `web`. Agent hỏi mỗi 10 giây |
 | `GET /` | Trang dashboard tối thiểu |
-| `POST /` | Form dashboard gửi `quota_minutes`, `blocked_domains` (mỗi dòng một miền); server tăng `version` |
+| `POST /` | Form demo cần đăng nhập, CSRF, `quota_minutes` (1–1440) và `blocked_domains`. Chỉnh quota tuần của thiết bị đã ghép tại `/children/{id}/rules` |
 
 Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Sprint 2) thì xóa mục này và các đường dẫn trên.
 
