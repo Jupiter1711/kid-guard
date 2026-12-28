@@ -95,9 +95,10 @@ def process_heartbeat(
     }
 
 
-def enqueue_command(
+def add_command(
     db: Session, device: Device, cmd_type: str, value: int | None, parent_id: int, ip: str | None
 ) -> Command:
+    """Xếp lệnh vào hàng đợi, chưa commit để người gọi gộp vào giao dịch của mình."""
     cmd = Command(device_id=device.id, type=cmd_type, value=value)
     db.add(cmd)
     db.flush()
@@ -112,5 +113,12 @@ def enqueue_command(
     )
     if cmd_type in OVERRIDE_TYPES:
         events.record(db, device, "override_granted")
+    return cmd
+
+
+def enqueue_command(
+    db: Session, device: Device, cmd_type: str, value: int | None, parent_id: int, ip: str | None
+) -> Command:
+    cmd = add_command(db, device, cmd_type, value, parent_id, ip)
     db.commit()
     return cmd

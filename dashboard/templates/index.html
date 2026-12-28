@@ -1,14 +1,16 @@
 {% extends "base.html" %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
 {% block body %}
   <div class="row">
     <h1>Xin chào</h1>
     <form method="post" action="/logout" class="inline">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ csrf() }}
       <button type="submit" class="link">Đăng xuất</button>
     </form>
   </div>
   <p class="muted">{{ parent.email }}</p>
-  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
 
   {% if pairing %}
   <div class="card">
@@ -18,61 +20,83 @@
   </div>
   {% endif %}
 
+  {% if requests %}
+  <h2>Con đang chờ trả lời ({{ requests | length }})</h2>
+  {% for r in requests %}
+  <form method="post" action="/requests/{{ r.request_id }}/decision" class="card">
+    {{ csrf() }}
+    <b>{{ names[r.child_id] }}</b>
+    {% if r.kind == "extra_time" %}xin thêm {{ r.minutes }} phút{% else %}báo bị chặn nhầm{% if r.subject %}: {{ r.subject }}{% endif %}{% endif %}
+    <span class="muted">· {{ r.created_at | vn_time }}</span>
+    <blockquote>{{ r.reason }}</blockquote>
+    {% if r.kind == "extra_time" %}
+    <label for="minutes-{{ r.request_id }}">Cho thêm (phút)</label>
+    <input id="minutes-{{ r.request_id }}" name="minutes" type="number" inputmode="numeric" min="1" max="240" value="{{ r.minutes }}">
+    {% else %}
+    <p class="muted">Muốn mở trang hoặc ứng dụng này thì sửa luật trước, rồi bấm Đồng ý.</p>
+    {% endif %}
+    <label for="message-{{ r.request_id }}">Lời nhắn cho con (không bắt buộc)</label>
+    <input id="message-{{ r.request_id }}" name="message" maxlength="300">
+    <div class="actions">
+      <button type="submit" class="small" name="decision" value="approve">Đồng ý</button>
+      <button type="submit" class="small quiet" name="decision" value="reject">Từ chối</button>
+    </div>
+  </form>
+  {% endfor %}
+  {% endif %}
+
   <h2>Các con</h2>
   {% for item in children %}
   <div class="card">
-    <div class="row">
-      <div>
-        <b>{{ item.child.name }}</b>{% if item.child.birth_year %} · sinh {{ item.child.birth_year }}{% endif %}
-        <div class="muted">Luật phiên bản {{ item.policy.version if item.policy else 0 }}</div>
-      </div>
-      <form method="post" action="/children/{{ item.child.id }}/pairing-code" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="small">Tạo mã ghép máy</button>
-      </form>
-    </div>
-    {% if item.devices %}
-    <ul>
-      {% for d in item.devices %}
-      <li class="row">
+    <b>{{ item.child.name }}</b>{% if item.child.birth_year %} · sinh {{ item.child.birth_year }}{% endif %}
+    <div class="muted">Luật phiên bản {{ item.policy.version if item.policy else 0 }}</div>
+    {% for d in item.devices %}
+    <div class="card">
+      <div class="row">
         <span>
           {{ d.device.name }}
           <span class="muted">
-            {% if d.status %}· {{ d.status.state }} · đã dùng {{ (d.status.used_sec_today // 60) }} phút{% else %}· chưa gửi heartbeat{% endif %}
+            {% if d.status %}· {{ d.status.state | state_text }} · đã dùng {{ d.status.used_sec_today // 60 }} phút{% else %}· chưa kết nối lần nào{% endif %}
           </span>
         </span>
         <form method="post" action="/devices/{{ d.device.id }}/revoke" class="inline">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="small danger">Gỡ</button>
+          {{ csrf() }}
+          <button type="submit" class="small danger quiet">Gỡ</button>
         </form>
-      </li>
-      {% endfor %}
-    </ul>
+      </div>
+    </div>
     {% else %}
     <p class="muted">Chưa ghép máy nào.</p>
-    {% endif %}
+    {% endfor %}
+    <form method="post" action="/children/{{ item.child.id }}/pairing-code" class="actions">
+      {{ csrf() }}
+      <button type="submit" class="small quiet">Tạo mã ghép máy</button>
+    </form>
   </div>
   {% else %}
   <p class="muted">Chưa có trẻ nào. Thêm ở dưới.</p>
   {% endfor %}
 
+  <h2>Thêm con</h2>
   <form method="post" action="/children">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="name">Thêm con: tên gọi</label>
+    {{ csrf() }}
+    <label for="name">Tên gọi</label>
     <input id="name" name="name" maxlength="50" required>
     <label for="birth_year">Năm sinh (không bắt buộc)</label>
     <input id="birth_year" name="birth_year" type="number" min="2005" max="2030">
     <button type="submit">Thêm</button>
   </form>
 
-  <h2>Luật bộ khung (agent cũ, bỏ ở Sprint 2)</h2>
-  <p class="muted">Phiên bản: <b>{{ policy.version }}</b> · <a href="/policy">xem dạng JSON</a></p>
-  <form method="post" action="/">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="quota">Thời gian được dùng mỗi ngày (phút)</label>
-    <input id="quota" name="quota_minutes" type="number" min="1" max="1440" value="{{ policy.quota_minutes }}" required>
-    <label for="domains">Tên miền bị chặn (mỗi dòng một tên miền)</label>
-    <textarea id="domains" name="blocked_domains" placeholder="example.com">{{ policy.blocked_domains | join('\n') }}</textarea>
-    <button type="submit">Lưu luật</button>
-  </form>
+  <details>
+    <summary>Luật bộ khung cho agent cũ (sẽ bỏ khi agent mới vào main)</summary>
+    <p class="muted">Phiên bản: <b>{{ policy.version }}</b> · <a href="/policy">xem dạng JSON</a></p>
+    <form method="post" action="/">
+      {{ csrf() }}
+      <label for="quota">Thời gian được dùng mỗi ngày (phút)</label>
+      <input id="quota" name="quota_minutes" type="number" min="1" max="1440" value="{{ policy.quota_minutes }}" required>
+      <label for="domains">Tên miền bị chặn (mỗi dòng một tên miền)</label>
+      <textarea id="domains" name="blocked_domains" placeholder="example.com">{{ policy.blocked_domains | join('\n') }}</textarea>
+      <button type="submit">Lưu luật cũ</button>
+    </form>
+  </details>
 {% endblock %}

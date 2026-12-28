@@ -208,3 +208,24 @@ class DeviceSecurityLog(Base):
     child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"))
     type: Mapped[str] = mapped_column(String(20))
     value: Mapped[int | None]
+
+
+class ChildRequest(Base):
+    """Trẻ xin thêm giờ hoặc báo chặn nhầm (NT3). Lời nhắn hai phía mã hóa AES-GCM."""
+
+    __tablename__ = "child_requests"
+    __table_args__ = (UniqueConstraint("device_id", "client_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    client_id: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(16))
+    minutes: Mapped[int | None]
+    subject: Mapped[str | None] = mapped_column(String(253))
+    reason_enc: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(8), default="pending")
+    granted_minutes: Mapped[int | None]
+    message_enc: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    decided_at: Mapped[datetime | None]
