@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from server.models import AuditLog, Child, Device, Policy
+from server.realtime import hub
 
 
 def get_child_of_parent(db: Session, parent_id: int, child_id: int):
@@ -70,4 +71,9 @@ def save_policy(db: Session, child: Child, body: dict, parent_id: int | None, ip
         )
     )
     db.commit()
+    hub.notify(
+        *db.scalars(
+            select(Device.id).where(Device.child_id == child.id, Device.revoked_at.is_(None))
+        )
+    )
     return new

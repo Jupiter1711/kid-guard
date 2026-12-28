@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Đăng nhập · OpenGuard Kids{% endblock %}
+{% block body %}
+  <h1>Đăng nhập phụ huynh</h1>
+  <p class="muted">OpenGuard Kids giúp bố mẹ quản lý giờ dùng máy của con.</p>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <form method="post" action="/login">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="username" value="{{ email }}" required>
+    <label for="password">Mật khẩu</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Đăng nhập</button>
+  </form>
+  <p class="muted">Chưa có tài khoản? <a href="/register">Đăng ký</a></p>
+{% endblock %}

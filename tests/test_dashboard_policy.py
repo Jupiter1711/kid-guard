@@ -1,97 +1,65 @@
-import json
-import socket
-import tempfile
-import threading
-import time
-import unittest
 from datetime import datetime
-from pathlib import Path
-from unittest.mock import patch
-from urllib.error import HTTPError
-from urllib.parse import urlencode
-from urllib.request import urlopen
 
-import uvicorn
+import pytest
 
-from agent.time_policy import OPEN_WEEK, VIETNAM, TimePolicy
-from server import main
+from agent.device import verify
+from agent.time_policy import VIETNAM, TimePolicy
+from server import signing
+from server.crud import latest_policy
+from tests.conftest import text_of
+from tests.test_rules import post_rules, rules_form
+from tests.test_signing import get_policy
 
 
-class DashboardPolicyTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        cls.addClassCleanup(sock.close)
-        cls.url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        server = uvicorn.Server(uvicorn.Config(main.app, log_level="error", lifespan="off"))
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        thread.start()
-        cls.addClassCleanup(thread.join, 5)
-        cls.addClassCleanup(setattr, server, "should_exit", True)
-        deadline = time.monotonic() + 5
-        while not server.started:
-            if not thread.is_alive() or time.monotonic() > deadline:
-                raise RuntimeError("Uvicorn failed to start")
-            time.sleep(0.01)
+def test_legacy_policy_round_trip(client, two_families):
+    form = {
+        "csrf_token": client.headers["X-CSRF-Token"],
+        "quota_minutes": 20,
+        "blocked_domains": "EXAMPLE.test.",
+    }
+    html = text_of(client.post("/", data=form))
+    assert 'name="quota_minutes"' in html and 'value="20"' in html
+    assert "example.test" in html
+    policy = client.get("/policy").json()
+    assert policy == {"version": 2, "quota_minutes": 20, "blocked_domains": ["example.test"]}
+    assert TimePolicy.from_policy(policy).weekday_minutes == 20
 
-    def setUp(self):
-        folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.object(main, "DATA_FILE", Path(folder) / "policy.json"))
 
-    def view(self, path="/", form=None):
-        data = urlencode(form).encode() if form is not None else None
-        # The test server binds to loopback and all paths are supplied by these tests.
-        with urlopen(self.url + path, data=data, timeout=3) as response:  # noqa: S310
-            return response.read().decode()
+@pytest.mark.parametrize(("weekday", "weekend"), [(20, 10), (0, 1440)])
+def test_agent_reads_signed_dashboard_rules(
+    client, child, device, tmp_path, monkeypatch, weekday, weekend
+):
+    path = tmp_path / "signing.pem"
+    monkeypatch.setenv("OGK_SIGNING_KEY_FILE", str(path))
+    key = signing.generate_key(path)
+    url = f"/children/{child.id}/rules"
+    original = get_policy(client, device["access_token"]).json()["policy"]
+    response = post_rules(
+        client, child, quota_weekday_min=str(weekday), quota_weekend_min=str(weekend)
+    )
+    assert response.status_code == 303
+    form = rules_form(client.get(url).text)
+    assert form["quota_weekday_min"] == [str(weekday)]
+    assert form["quota_weekend_min"] == [str(weekend)]
+    envelope = get_policy(client, device["access_token"]).json()
+    policy, rules = verify(envelope, key.public_key(), child.id, original["version"] + 1)
+    assert policy["version"] == original["version"] + 1
+    assert policy["web"] == original["web"]
+    assert policy["time"]["schedule"] == original["time"]["schedule"]
+    for day, minutes in ((4, weekday), (5, weekend)):
+        assert rules.evaluate(datetime(2026, 12, day, 12, tzinfo=VIETNAM), 0)[0] == minutes
 
-    def test_structured_policy_round_trip(self):
-        settings = {"quota_weekday_min": 3, "quota_weekend_min": 10, "schedule": list(OPEN_WEEK)}
-        main.save_policy(
-            {
-                "time": settings,
-                "web": {"blocked_domains": ["a.test"], "safesearch": True},
-                "blocked_domains": ["legacy.test"],
-                "version": 4,
-            }
-        )
-        form = {"quota_weekday_min": 20, "quota_weekend_min": 10, "blocked_domains": ""}
-        html = self.view(form=form)
-        self.assertRegex(html, r'name="quota_weekday_min"[^>]*value="20"')
-        self.assertRegex(html, r'name="quota_weekend_min"[^>]*value="10"')
-        self.assertNotIn("legacy.test", html)
-        policy = json.loads(self.view("/policy"))
-        self.assertEqual(policy["version"], 5)
-        self.assertEqual(policy["web"], {"blocked_domains": [], "safesearch": True})
-        self.assertEqual(policy["time"]["schedule"], settings["schedule"])
-        rules = TimePolicy.from_policy(policy)
-        for day, minutes in ((4, 20), (5, 10)):  # Friday and Saturday in December 2026.
-            self.assertEqual(rules.evaluate(datetime(2026, 12, day, tzinfo=VIETNAM), 0)[0], minutes)
-        for invalid, status in (
-            ({"quota_minutes": 30}, 409),
-            (dict(form, quota_weekday_min=-1), 422),
-            (dict(form, quota_weekend_min=1441), 422),
-            ({"quota_weekday_min": 20}, 422),
-        ):
-            with self.subTest(form=invalid), self.assertRaises(HTTPError) as failure:
-                self.view(form=invalid)
-            self.assertEqual(failure.exception.code, status)
-            self.assertEqual(json.loads(self.view("/policy")), policy)
-        self.view(form=dict(form, quota_weekday_min=0, quota_weekend_min=1440))
-        policy = json.loads(self.view("/policy"))
-        self.assertEqual(
-            (policy["time"]["quota_weekday_min"], policy["time"]["quota_weekend_min"]), (0, 1440)
-        )
 
-    def test_legacy_policy_round_trip(self):
-        html = self.view(form={"quota_minutes": 20, "blocked_domains": "EXAMPLE.test."})
-        self.assertRegex(html, r'name="quota_minutes"[^>]*value="20"')
-        self.assertIn("example.test", html)
-        self.assertEqual(
-            json.loads(self.view("/policy")),
-            {
-                "quota_minutes": 20,
-                "blocked_domains": ["example.test"],
-                "version": 2,
-            },
-        )
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"quota_weekday_min": "-1"},
+        {"quota_weekend_min": "1441"},
+        {"quota_weekend_min": []},
+        {"quota_minutes": "30", "quota_weekday_min": [], "quota_weekend_min": []},
+    ],
+)
+def test_invalid_dashboard_quota_keeps_agent_policy(client, db, child, changes):
+    before = latest_policy(db, child.id)
+    assert post_rules(client, child, **changes).status_code == 422
+    assert latest_policy(db, child.id).id == before.id

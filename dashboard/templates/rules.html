@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}Luật của {{ child.name }} · OpenGuard Kids{% endblock %}
+{% block style %}
+    .week { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 2px; user-select: none; }
+    .week th { font-size: 12px; font-weight: 600; color: var(--ink-2); padding: 0; }
+    .week thead th { position: sticky; top: 0; background: var(--surface); padding: 4px 0; }
+    .week tbody th { width: 44px; text-align: right; padding-right: 6px; font-weight: 400; }
+    .week col:first-child { width: 48px; }
+    .week td { padding: 0; }
+    .week input { appearance: none; display: block; width: 100%; height: 22px; border: 0; border-radius: 3px; background: #e4e4e4; cursor: pointer; padding: 0; }
+    .week input:checked { background: var(--series); }
+    .key { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin: 0 4px 0 12px; }
+    .app { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+    .bar-bottom { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding: 12px 0; margin-top: 24px; }
+    .bar-bottom button { margin: 0; }
+    #summary { list-style: none; padding: 0; font-size: 14px; }
+    #summary b { display: inline-block; min-width: 6em; }
+{% endblock %}
+{% block body %}
+  <a class="back" href="/">← Trang chính</a>
+  <h1>Luật của {{ child.name }}</h1>
+  <p class="muted">Phiên bản {{ version }}. Con xem được mọi thay đổi trong nhật ký.</p>
+  {% if error %}<div class="error" role="alert">{{ error }}. Chưa có gì được lưu.</div>{% endif %}
+  {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
+
+  <form method="post" action="/children/{{ child.id }}/rules" id="rules">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <h2>Thời gian dùng máy</h2>
+    <div class="pair">
+      <div>
+        <label for="quota_weekday_min">Thứ Hai đến thứ Sáu (phút mỗi ngày)</label>
+        <input id="quota_weekday_min" name="quota_weekday_min" type="number" inputmode="numeric" min="0" max="1440" required value="{{ view.quota_weekday_min }}">
+      </div>
+      <div>
+        <label for="quota_weekend_min">Cuối tuần (phút mỗi ngày)</label>
+        <input id="quota_weekend_min" name="quota_weekend_min" type="number" inputmode="numeric" min="0" max="1440" required value="{{ view.quota_weekend_min }}">
+      </div>
+      <div>
+        <label for="grace_sec">Thời gian lưu bài trước khi khóa (giây)</label>
+        <input id="grace_sec" name="grace_sec" type="number" inputmode="numeric" min="0" max="600" required value="{{ view.grace_sec }}">
+      </div>
+      <div>
+        <label for="idle_min">Ngừng đếm khi con rời máy (phút)</label>
+        <input id="idle_min" name="idle_min" type="number" inputmode="numeric" min="0" max="60" required value="{{ view.idle_min }}">
+        <span class="muted">0 là luôn đếm</span>
+      </div>
+    </div>
+
+    <h2>Lịch tuần</h2>
+    <p class="muted">Ngoài khung giờ này máy sẽ khóa, dù con vẫn còn phút.</p>
+    <ul id="summary" hidden></ul>
+    <fieldset id="quick" class="card" hidden>
+      <legend><b>Đặt nhanh</b></legend>
+      <div class="pair">
+        <div><label for="from">Từ</label><select id="from">{% for t in slot_times %}<option value="{{ loop.index0 }}"{% if t == "08:00" %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+        <div><label for="to">Đến</label><select id="to">{% for t in slot_times[1:] %}<option value="{{ loop.index }}"{% if t == "21:00" %} selected{% endif %}>{{ t }}</option>{% endfor %}<option value="48">24:00</option></select></div>
+      </div>
+      <label for="which">Áp dụng cho</label>
+      <select id="which">
+        <option value="0,1,2,3,4">Thứ Hai đến thứ Sáu</option>
+        <option value="5,6">Thứ Bảy và Chủ nhật</option>
+        <option value="0,1,2,3,4,5,6">Cả tuần</option>
+        {% for day in days %}<option value="{{ loop.index0 }}">{{ day }}</option>{% endfor %}
+      </select>
+      <div class="actions">
+        <button type="button" class="small" data-open="1">Cho dùng</button>
+        <button type="button" class="small quiet" data-open="0">Khóa</button>
+      </div>
+    </fieldset>
+    <details{% if error %} open{% endif %} id="grid-box">
+      <summary>Chỉnh từng khung 30 phút</summary>
+      <p class="muted"><span class="key" style="background: var(--series); margin-left: 0"></span>được dùng<span class="key" style="background: #e4e4e4"></span>khóa</p>
+      <table class="week" id="grid">
+        <colgroup><col>{% for day in days %}<col>{% endfor %}</colgroup>
+        <thead><tr><th></th>{% for day in days %}<th scope="col"><abbr title="{{ day }}">{{ "CN" if loop.last else "T" ~ (loop.index + 1) }}</abbr></th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for t in slot_times %}{% set slot = loop.index0 %}
+          <tr><th scope="row">{% if slot % 2 == 0 %}{{ t }}{% endif %}</th>{% for day in days %}<td><input type="checkbox" name="day{{ loop.index0 }}" value="{{ slot }}" aria-label="{{ day }} {{ t }}"{% if view.schedule[loop.index0][slot] == "1" %} checked{% endif %}></td>{% endfor %}</tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+
+    <h2>Ứng dụng bị chặn</h2>
+    <p class="muted">Ghi tên tệp như <code>game.exe</code>. Có thêm mã SHA-256 thì đổi tên tệp vẫn bị chặn.</p>
+    <div id="apps">
+      {% for app in view.apps + [{"name": "", "label": "", "sha256": ""}] %}
+      <div class="app">
+        <div class="pair">
+          <label>Tên tệp<input name="app_name" maxlength="253" placeholder="game.exe" autocapitalize="none" spellcheck="false" value="{{ app.name }}"></label>
+          <label>Tên hiện cho con xem<input name="app_label" maxlength="100" placeholder="Trò chơi X" value="{{ app.label }}"></label>
+        </div>
+        <details{% if app.sha256 %} open{% endif %}>
+          <summary>Chặn cả khi đổi tên tệp (SHA-256)</summary>
+          <label>Mã SHA-256<input name="app_sha256" maxlength="64" autocapitalize="none" spellcheck="false" value="{{ app.sha256 }}"></label>
+          <label class="hash" hidden>Hoặc chọn tệp .exe để tính mã (tệp không được tải lên)<input type="file" accept=".exe"></label>
+        </details>
+      </div>
+      {% endfor %}
+    </div>
+    <button type="button" class="small quiet" id="add-app" hidden style="margin-top: 12px">Thêm ứng dụng</button>
+    <p class="muted">Muốn bỏ chặn một ứng dụng thì xóa trống tên tệp và mã SHA-256.</p>
+
+    <h2>Trang web</h2>
+    <fieldset style="border: 0; padding: 0; margin: 16px 0 0">
+      <legend><b>Nhóm bị chặn</b></legend>
+      {% for code, name in categories.items() %}
+      <label class="check"><input type="checkbox" name="blocked_categories" value="{{ code }}"{% if code in view.blocked_categories %} checked{% endif %}>{{ name }}</label>
+      {% endfor %}
+    </fieldset>
+    <label for="blocked_domains">Chặn thêm (mỗi dòng một trang)</label>
+    <textarea id="blocked_domains" name="blocked_domains" placeholder="example.com" autocapitalize="none" spellcheck="false">{{ view.blocked_domains }}</textarea>
+    <label for="allowed_domains">Luôn cho phép (mỗi dòng một trang)</label>
+    <textarea id="allowed_domains" name="allowed_domains" placeholder="khanacademy.org" autocapitalize="none" spellcheck="false">{{ view.allowed_domains }}</textarea>
+    <p class="muted">Dán cả địa chỉ cũng được. Trang trường học, Tổng đài 111 và dịch vụ cứu hộ luôn mở.</p>
+    <label class="check"><input type="checkbox" name="safesearch" value="1"{% if view.safesearch %} checked{% endif %}>Bật tìm kiếm an toàn cho Google, YouTube và Bing</label>
+
+    <div class="bar-bottom"><button type="submit">Lưu luật</button></div>
+  </form>
+
+  <script>
+    const days = {{ days | tojson }};
+    const grid = document.getElementById("grid");
+    const cells = days.map((_, d) => [...grid.querySelectorAll(`input[name="day${d}"]`)]);
+    const summary = document.getElementById("summary");
+    const clock = (slot) => `${String(slot >> 1).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
+
+    function refresh() {
+      summary.replaceChildren(...days.map((day, d) => {
+        const ranges = [];
+        let start = null;
+        for (let slot = 0; slot <= 48; slot++) {
+          const open = slot < 48 && cells[d][slot].checked;
+          if (open && start === null) start = slot;
+          if (!open && start !== null) { ranges.push(`${clock(start)}–${clock(slot)}`); start = null; }
+        }
+        const line = document.createElement("li");
+        const name = document.createElement("b");
+        name.textContent = day;
+        line.append(name, ` ${ranges.join(", ") || "khóa cả ngày"}`);
+        return line;
+      }));
+    }
+
+    let paint = null, byMouse = false;
+    grid.addEventListener("pointerdown", (e) => {
+      byMouse = e.pointerType === "mouse" && e.button === 0 && e.target.matches("input");
+      if (!byMouse) return;
+      paint = !e.target.checked;
+      e.target.checked = paint;
+    });
+    grid.addEventListener("pointerover", (e) => {
+      if (paint !== null && e.target.matches("input")) e.target.checked = paint;
+    });
+    grid.addEventListener("click", (e) => { if (byMouse && e.detail) e.preventDefault(); });
+    grid.addEventListener("change", refresh);
+    window.addEventListener("pointerup", () => { if (paint !== null) { paint = null; refresh(); } });
+
+    document.getElementById("quick").addEventListener("click", (e) => {
+      if (!e.target.dataset.open) return;
+      const from = +document.getElementById("from").value, to = +document.getElementById("to").value;
+      for (const d of document.getElementById("which").value.split(",")) {
+        for (let slot = from; slot < to; slot++) cells[d][slot].checked = e.target.dataset.open === "1";
+      }
+      refresh();
+    });
+
+    const apps = document.getElementById("apps");
+    const blank = apps.lastElementChild.cloneNode(true);
+    const canHash = Boolean(window.crypto && crypto.subtle);
+    const prepare = (row) => { row.querySelector(".hash").hidden = !canHash; return row; };
+    [...apps.children].forEach(prepare);
+    document.getElementById("add-app").addEventListener("click", () => {
+      const row = prepare(blank.cloneNode(true));
+      apps.append(row);
+      row.querySelector("input").focus();
+    });
+    apps.addEventListener("change", async (e) => {
+      if (e.target.type !== "file" || !e.target.files.length) return;
+      const file = e.target.files[0], row = e.target.closest(".app");
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      row.querySelector('[name="app_sha256"]').value = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      const name = row.querySelector('[name="app_name"]');
+      if (!name.value) name.value = file.name.toLowerCase();
+    });
+
+    for (const id of ["summary", "quick", "add-app"]) document.getElementById(id).hidden = false;
+    refresh();
+  </script>
+{% endblock %}

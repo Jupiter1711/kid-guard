@@ -8,9 +8,9 @@ Mục tiêu 15 phút khi đã có Python 3.11, Windows 11, VirtualBox Guest Addi
 
 1. Bấm giờ. Trên host, [chạy server và seed](#chạy-server-trên-laptop). Kiểm tra `/policy` trả JSON trong VM.
 2. Trong CMD quản trị Windows, [cài service](#chạy-service-trên-windows-1011-trong-vm) từ thư mục chia sẻ. Kiểm tra `sc.exe query OpenGuardKids` báo `RUNNING`.
-3. Đăng nhập lại `be`, kiểm tra khay hiển thị số phút. Đổi quota trên dashboard demo, chờ khoảng 10 giây để khay cập nhật. Dừng bấm giờ, ghi thời lượng và phiên bản môi trường. Xem [thực nghiệm M5 và M6](docs/M5-M6-Windows-Agent.md).
+3. Đăng nhập lại `be`, kiểm tra khay hiển thị số phút. Đăng nhập dashboard trên host và đổi quota trong mục **Luật bộ khung cho agent cũ**, chờ khoảng 10 giây để khay cập nhật. Dừng bấm giờ, ghi thời lượng và phiên bản môi trường. Xem [thực nghiệm M5 và M6](docs/M5-M6-Windows-Agent.md).
 
-Server trong nhánh này có database và dashboard demo. Đăng nhập phụ huynh, ghép đôi và heartbeat cần server API v1. Demo chưa ghép không kiểm chứng được luật ký, ghim TLS và đồng bộ giờ.
+Server hỗ trợ cả demo chưa ghép qua `/policy` và thiết bị đã ghép qua API v1. Demo chưa ghép không kiểm chứng được luật ký, ghim TLS và đồng bộ giờ.
 
 ## Cấu trúc
 
@@ -41,14 +41,45 @@ py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install -r server\requirements.txt
 python -m server.seed
+python -m server.signing init
 python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 `python -m server.seed` tạo database SQLite `server\data\ogk.db` và tài khoản demo `demo@openguard.test` / `demo-phuhuynh-2026` (2 trẻ, mỗi trẻ có chính sách mặc định cho 6–11 tuổi). Chạy lại nhiều lần cũng không sao. Muốn làm lại từ đầu thì xóa `server\data\ogk.db`.
 
+Muốn xem thử báo cáo khi chưa có agent thì chạy thêm `python -m server.sample_data` (thêm máy "PC mẫu" với 8 tuần số liệu giả cho Bé An).
+
+`python -m server.signing init` tạo khóa ký policy `server\data\signing_key.pem` (bí mật, không commit) và xuất khóa công khai `agent\server_pub.pem` cho agent. Chỉ máy chạy server demo mới commit file `server_pub.pem` này.
+
+Lời nhắn của trẻ và phụ huynh được mã hóa AES-GCM. Trên Windows, server tự tạo khóa và cất bằng DPAPI (`server\data\data_key.dpapi`, chỉ tài khoản Windows đó mở được). Trên Linux hoặc khi chuyển máy, đặt biến môi trường `OGK_DATA_KEY` là 32 byte ngẫu nhiên dạng base64.
+
+Server chỉ chạy **1 tiến trình** (không thêm `--workers`), vì danh sách kết nối WebSocket nằm trong bộ nhớ.
+
 - Dashboard phụ huynh: http://127.0.0.1:8000
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy
+
+## Chạy server với TLS
+
+```
+python -m server.tls init
+python -m uvicorn server.main:app --host 127.0.0.1 --port 8443 --ssl-keyfile server\data\tls_key.pem --ssl-certfile server\data\tls_cert.pem
+```
+
+Mở https://127.0.0.1:8443. Trình duyệt sẽ cảnh báo vì đây là chứng chỉ tự ký cho phòng lab. Muốn mở từ điện thoại cùng mạng thì thêm IP của laptop khi tạo chứng chỉ (`python -m server.tls init 192.168.1.10`) và chạy với `--host 0.0.0.0`.
+
+Lệnh `init` xuất `agent\server_tls.pem` để agent ghim. Với VM NAT, thêm IP `10.0.2.2` khi tạo chứng chỉ và [cấu hình ghim TLS](#ghim-tls-cho-windows-agent) trước khi ghép.
+
+## Thử đăng nhập và ghép đôi thiết bị
+
+1. Mở http://127.0.0.1:8000, đăng nhập `demo@openguard.test` / `demo-phuhuynh-2026` (hoặc tự đăng ký tài khoản mới).
+2. Ở thẻ của một bé, bấm **Tạo mã ghép máy** → nhận mã 8 ký tự, hạn 10 phút.
+3. Mở http://127.0.0.1:8000/docs (Swagger) và gọi `POST /api/v1/enroll` với mã đó, `device_name`, `fingerprint` (chuỗi ≥ 16 ký tự) → nhận `device_id` và cặp token. Quay lại dashboard sẽ thấy máy mới.
+4. Bấm **Authorize**, dán `access_token` vào ô Bearer, gọi `POST /api/v1/heartbeat` và `GET /api/v1/policy`.
+5. Muốn gọi API ghi của phụ huynh trên `/docs` (vd. `POST /api/v1/devices/{device_id}/commands` với `{"type": "add_minutes", "value": 15}`): gọi `GET /api/v1/me`, chép `csrf_token`, bấm **Authorize** và dán vào ô `X-CSRF-Token`.
+6. Gọi `POST /api/v1/child-requests/sync` bằng token của máy để giả làm trẻ xin thêm giờ, rồi trả lời ngay trên trang chính.
+7. Bấm **Cấu hình luật** để đổi quota, lịch tuần, ứng dụng và trang web bị chặn. Mỗi lần lưu tạo một phiên bản luật mới, xem lại ở **Nhật ký thay đổi**.
+8. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
 
 ## Chạy agent trong máy ảo
 
@@ -63,7 +94,7 @@ python C:\ogk\agent\agent.py
 
 Agent đọc luật từ `http://10.0.2.2:8000` mỗi 10 giây. Đổi địa chỉ server bằng biến môi trường `OGK_SERVER`.
 
-Agent dùng giờ Việt Nam (UTC+7). Với policy có `time`, Agent chọn `quota_weekday_min` từ thứ Hai đến thứ Sáu và `quota_weekend_min` vào thứ Bảy, Chủ nhật. Mỗi hàng của `schedule` gồm 48 ô nửa giờ, theo thứ tự từ 00:00. Ô `0` khóa ngay ở lần kiểm tra tiếp theo, ô `1` cho dùng trong quota. Khi hết quota, Agent dùng `grace_sec` (mặc định 60 giây). Với `idle_limit_sec` dương, Agent dừng đếm khi idle đạt ngưỡng (mặc định 300 giây). Giá trị 0 cho phép đếm suốt thời gian phiên mở khóa. Các mốc trong `warn_before_min` tính bằng phút còn lại (mặc định 10, 5, 1). Danh sách rỗng tắt cảnh báo trước giờ. Dashboard hiển thị hai quota riêng khi có `time`. Với luật demo, một quota chung áp dụng cả tuần.
+Agent dùng giờ Việt Nam (UTC+7). Với policy có `time`, Agent chọn `quota_weekday_min` từ thứ Hai đến thứ Sáu và `quota_weekend_min` vào thứ Bảy, Chủ nhật. Mỗi hàng của `schedule` gồm 48 ô nửa giờ, theo thứ tự từ 00:00. Ô `0` khóa ngay ở lần kiểm tra tiếp theo, ô `1` cho dùng trong quota. Khi hết quota, Agent dùng `grace_sec` (mặc định 60 giây). Với `idle_limit_sec` dương, Agent dừng đếm khi idle đạt ngưỡng (mặc định 300 giây). Giá trị 0 cho phép đếm suốt thời gian phiên mở khóa. Các mốc trong `warn_before_min` tính bằng phút còn lại (mặc định 10, 5, 1). Danh sách rỗng tắt cảnh báo trước giờ. Trang Cấu hình luật của từng trẻ hiển thị hai quota riêng cho máy đã ghép. Với luật demo, một quota chung áp dụng cả tuần.
 
 Nếu chép Agent thủ công vào Windows, chép toàn bộ tệp Python trong `agent` vào cùng thư mục. Có thể kiểm tra các mốc lịch trên Ubuntu từ gốc repo bằng `.venv/bin/python -m unittest discover -s tests`.
 
@@ -120,7 +151,7 @@ Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `ap
 
 Service lưu SQLite ở `%ProgramData%\OpenGuardKids\agent.db`. Trước lần chạy đầu, nếu cần chuyển quota cũ, quản trị viên kiểm tra và chép `service-state.json` hoặc `state.json` vào thư mục cài. Giữ bản gốc để có thể khôi phục.
 
-Khi server có API v1, dừng service, chép khóa công khai `server_pub.pem` đã xác minh vào thư mục cài rồi chạy `python device.py` tại đó bằng CMD quản trị. Nhập địa chỉ server và mã ghép. Lệnh tự khởi động lại service. Sau khi nhận token, phiên be bị ngắt cho tới khi service tải và xác minh luật đầu tiên. Nếu mất mạng, service tự thử lại. Nếu token bị thu hồi trước khi có luật, quản trị viên dừng service và chạy lại lệnh với mã mới cho cùng trẻ. Kiểm tra đúng hồ sơ trước khi nhập vì server có thể dùng mã ngay cả khi Agent từ chối hồ sơ khác. HTTP chỉ dành cho demo local hoặc NAT của VM. Máy đã ghép chỉ nhận policy ký đúng cho trẻ. Khi bị thu hồi, giữ luật đã lưu. Nếu đổi trẻ, quản trị viên cần lưu trữ riêng DB cũ trước khi ghép mới.
+Để ghép qua API v1, dừng service, chép khóa công khai `server_pub.pem` đã xác minh vào thư mục cài rồi chạy `python device.py` tại đó bằng CMD quản trị. Nhập địa chỉ server và mã ghép. Lệnh tự khởi động lại service. Sau khi nhận token, phiên be bị ngắt cho tới khi service tải và xác minh luật đầu tiên. Nếu mất mạng, service tự thử lại. Nếu token bị thu hồi trước khi có luật, quản trị viên dừng service và chạy lại lệnh với mã mới cho cùng trẻ. Kiểm tra đúng hồ sơ trước khi nhập vì server có thể dùng mã ngay cả khi Agent từ chối hồ sơ khác. HTTP chỉ dành cho demo local hoặc NAT của VM. Máy đã ghép chỉ nhận policy ký đúng cho trẻ. Khi bị thu hồi, giữ luật đã lưu. Nếu đổi trẻ, quản trị viên cần lưu trữ riêng DB cũ trước khi ghép mới.
 
 Đường dẫn dự kiến `POST /api/v1/events/batch` nhận `events` và trả `accepted_ids`. Server cần chống trùng theo thiết bị và `event_id`. Khi thiếu xác nhận, Agent giữ sự kiện để thử lại.
 
