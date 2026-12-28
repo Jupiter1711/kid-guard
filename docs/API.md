@@ -253,12 +253,12 @@ Trả `200`:
 
 - `server_time`: agent dùng để chống chỉnh đồng hồ (D3, Minh làm ở Sprint 2).
 - `policy_version` khác bản agent đang có → agent gọi `GET /api/v1/policy`.
-- `commands[].type` ∈ `lock_now | unlock | add_minutes`. Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
+- `commands[].type` ∈ `lock_now | unlock | add_minutes | wipe_data` (`wipe_data`: xem 4b). Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
 - Agent có thể nhận lại một lệnh đã làm (nếu heartbeat chứa ack bị mất), nên agent phải **nhớ `id` đã làm** để không cộng giờ hai lần.
 - Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua).
 - Không có policy nào cho trẻ thì `policy_version` = 0.
 - Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `422 invalid_request`.
-- Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây; heartbeat vẫn là đường dự phòng.
+- Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây (mục 4d); heartbeat vẫn là đường dự phòng.
 
 ### `POST /api/v1/devices/{device_id}/commands` — phụ huynh gửi lệnh (cần đăng nhập)
 
@@ -274,6 +274,259 @@ Trả `201`: `{"id": "cmd_13", "type": "add_minutes", "value": 15}`.
 Trả `200`: phần "đóng gói" đã ký ở mục 2, của trẻ gắn với thiết bị đang gọi.
 
 Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `404 not_found` (trẻ chưa có policy), `503 signing_key_missing`.
+
+---
+
+> **Từ mục 4b trở đi: server đã chạy từ 28/12, agent chưa theo (việc cần sửa ở mục 4g, chờ Minh duyệt).**
+> Agent làm xong thì xóa dòng này và mục 4g.
+
+## 4b. Sự kiện theo lô (F3, D8)
+
+### `POST /api/v1/events/batch` (Bearer)
+
+Agent lưu sự kiện vào hàng đợi cục bộ, có mạng thì gửi tối đa **100** sự kiện mỗi lô, cũ trước mới sau.
+
+Gửi:
+```json
+{
+  "events": [
+    {
+      "event_id": "6f1c2a50-3b1e-4c55-9a0e-0d6f6a1b7c01",
+      "type": "app_stop",
+      "ts": "2026-12-28T12:30:00Z",
+      "subject": "game.exe",
+      "duration_sec": 1260,
+      "policy_version": 7
+    },
+    {
+      "event_id": "0b7e9d1c-52f4-4a6b-8f43-2f6c1d9e8a02",
+      "type": "clock_changed",
+      "ts": "2026-12-28T12:31:00Z",
+      "value": -10800
+    }
+  ]
+}
+```
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `event_id` | UUID | Khóa chống trùng, agent tạo một lần và giữ nguyên khi gửi lại |
+| `type` | str | Một trong các loại ở hai bảng dưới |
+| `ts` | ISO 8601 | Lúc xảy ra, tính theo **giờ tin cậy** (giờ server + đồng hồ đơn điệu), không lấy giờ Windows vì trẻ có thể chỉnh |
+| `subject` | str ≤ 253 hoặc `null` | Tên tệp thực thi chữ thường (`game.exe`) hoặc tên miền cấp hai (`example.com`). Không có đường dẫn, URL hay tiêu đề cửa sổ (NT2). Lỡ gửi tên miền con thì server tự rút về cấp hai |
+| `duration_sec` | int 0–86400 hoặc `null` | Chỉ `app_stop` có |
+| `policy_version` | int ≥ 0 hoặc `null` | Version luật đang áp lúc đó. Server đổi sang `policy_id` |
+| `value` | int hoặc `null` | Chỉ dùng cho sự kiện an ninh |
+
+Trường lạ bị bỏ, không lưu. Agent **không gửi** `device_id` và `child_id`. Server lấy từ token nên máy này không ghi được sự kiện cho máy khác.
+
+**Sự kiện hoạt động** → bảng `events`, đúng 7 trường của đề (`ts, device_id, child_id, type, subject, duration_sec, policy_id`):
+
+| `type` | Ai ghi | `subject` | Ghi khi nào |
+| --- | --- | --- | --- |
+| `app_start` | Agent | tên tệp | Ứng dụng có cửa sổ được mở trong phiên của trẻ |
+| `app_stop` | Agent | tên tệp | Ứng dụng đóng, phiên bị khóa, hoặc sang ngày mới. `duration_sec` = thời gian dùng thật, không tính lúc idle |
+| `domain_query` | Agent (DNS) | tên miền cấp hai | Tối đa 1 sự kiện / tên miền / 5 phút |
+| `blocked_app` | Agent | tên tệp | Mỗi lần chặn |
+| `blocked_domain` | Agent (DNS) | tên miền cấp hai | Tối đa 1 sự kiện / tên miền / 60 giây |
+| `quota_warning` | Agent | `null` | Mỗi mốc trong `warn_before_min` |
+| `locked` | Agent | `null` | Phiên bị khóa vì hết quota, ngoài lịch hoặc `lock_now` |
+| `unlock_request` | **Server** | ứng dụng hoặc miền trẻ báo chặn nhầm, hoặc `null` | Nhận một yêu cầu mới của trẻ |
+| `override_granted` | **Server** | `null` | Phụ huynh duyệt thêm giờ, hoặc tự gửi `add_minutes` / `unlock` |
+
+Hai loại cuối do server tự ghi để không bị đếm hai lần. Agent gửi lên thì bị từ chối (`bad_type`).
+
+**Sự kiện an ninh** → bảng `device_security_log`, tách khỏi `events` để giữ đúng lược đồ của đề:
+
+| `type` | `value` | Ghi khi nào |
+| --- | --- | --- |
+| `clock_changed` | Số giây giờ Windows lệch so với giờ tin cậy (âm = bị lùi) | Lệch quá 120 giây |
+| `tray_failure` | `null` | Tray hỏng 3 lần trong 120 giây (D7) |
+| `uninstalled` | `null` | Gỡ cài đặt hợp pháp bằng mật khẩu phụ huynh |
+
+Trả `200`:
+```json
+{
+  "accepted_ids": [
+    "6f1c2a50-3b1e-4c55-9a0e-0d6f6a1b7c01",
+    "0b7e9d1c-52f4-4a6b-8f43-2f6c1d9e8a02"
+  ],
+  "rejected": []
+}
+```
+Mỗi phần tử của `rejected` có dạng `{"event_id": "...", "reason": "bad_ts"}`.
+
+- **Chống trùng:** cặp (`device_id`, `event_id`) đã nhận thì server bỏ qua, nhưng **vẫn trả id trong `accepted_ids`**. Nhờ vậy khi phản hồi bị mất, agent gửi lại cũng không đếm hai lần. `event_id` lưu ở bảng riêng `event_receipts`, không nằm trong 7 trường.
+- **Một sự kiện sai không làm hỏng cả lô.** `reason` ∈ `bad_type | bad_subject | bad_ts | bad_duration | bad_value | too_old | wiped`. `bad_ts`: sai định dạng, thiếu múi giờ hoặc ở tương lai quá 5 phút. `too_old`: quá 90 ngày. `wiped`: xảy ra trước lúc phụ huynh bấm xóa dữ liệu.
+- Agent xóa khỏi hàng đợi **cả** id trong `accepted_ids` **lẫn** `rejected`. Id không có trong cả hai thì giữ lại để gửi sau.
+- Lỗi cả lô (agent giữ nguyên hàng đợi): `401` (như mục 3), `422 invalid_request` (quá 100 sự kiện, hoặc `event_id` thiếu / không phải UUID), `429 rate_limited` (quá 120 lần / 10 phút / thiết bị).
+- Server xóa mọi dữ liệu hoạt động sau 90 ngày, tác vụ chạy lúc khởi động và mỗi 6 giờ.
+- **Nút "Xóa toàn bộ dữ liệu của con tôi"**: server xóa sự kiện, log an ninh, thời gian dùng, trạng thái máy và yêu cầu của trẻ, rồi gửi lệnh `wipe_data` tới mọi máy của trẻ. Agent xóa hàng đợi sự kiện, yêu cầu và thống kê cục bộ rồi mới ack. Luật, bộ đếm quota hôm nay và `id` lệnh đã làm thì giữ.
+- Tổng thời gian mỗi ngày trên báo cáo lấy từ `used_sec_today` của heartbeat, không cộng từ `app_stop`.
+
+---
+
+## 4c. Yêu cầu của trẻ (NT3)
+
+### `POST /api/v1/child-requests/sync` (Bearer)
+
+Một đường dẫn cho cả hai việc: gửi yêu cầu mới và hỏi kết quả yêu cầu cũ. Agent gửi **mọi yêu cầu còn chờ**, tối đa 20.
+
+Gửi:
+```json
+{
+  "requests": [
+    {
+      "id": "c4b0a6b2-7f6d-4c0e-9f57-5a1e0c3d2b03",
+      "kind": "extra_time",
+      "minutes": 15,
+      "subject": null,
+      "reason": "Em làm nốt bài tập"
+    }
+  ]
+}
+```
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `id` | UUID | Agent tạo, giữ nguyên khi gửi lại |
+| `kind` | `extra_time \| false_block` | Xin thêm giờ / báo chặn nhầm |
+| `minutes` | int 1–240 hoặc `null` | Bắt buộc với `extra_time`, phải là `null` với `false_block` |
+| `subject` | str hoặc `null` | Tên ứng dụng hoặc tên miền cấp hai bị chặn. Không bắt buộc, chỉ dùng cho `false_block`. Gửi cả URL thì server bỏ, lưu `null` |
+| `reason` | str 1–300 ký tự | Lời của trẻ |
+
+Trả `200`, mỗi yêu cầu trong lô có đúng một phản hồi:
+```json
+{
+  "responses": [
+    {
+      "id": "c4b0a6b2-7f6d-4c0e-9f57-5a1e0c3d2b03",
+      "state": "approved",
+      "message": "Bố mẹ cho em thêm 15 phút."
+    }
+  ]
+}
+```
+
+- `state` ∈ `pending | approved | rejected`. `message` ≤ 300 ký tự, đang chờ thì là chuỗi rỗng.
+- Lần đầu thấy một `id`, server tạo yêu cầu và ghi sự kiện `unlock_request` (`subject` lấy từ yêu cầu). Gửi lại cùng `id` thì chỉ trả trạng thái, **không** sửa nội dung cũ.
+- **Hết ngày:** `extra_time` chưa được trả lời khi sang ngày mới (giờ VN) thì server chuyển thành `rejected`, kèm lời nhắn mời em gửi lại. Nhờ vậy yêu cầu nào cũng có phản hồi và hàng đợi 20 chỗ không bị kẹt.
+- `reason` và `message` là chữ tự do nên mã hóa AES-GCM khi lưu (F5), xóa sau 90 ngày và phải có trong PRIVACY.md.
+- Lỗi: `401` (như mục 3), `422 invalid_request`, `429 rate_limited` (quá 120 lần / 10 phút / thiết bị).
+
+### `GET /api/v1/child-requests?state=pending` — phụ huynh xem (cần đăng nhập)
+
+Trả `200`: `{"requests": [...], "next_before": "req_12"}`, mới nhất trước, tối đa 50. Còn trang sau thì gọi tiếp với `&before=req_12`; hết thì `next_before` là `null`. Mỗi phần tử:
+```json
+{
+  "request_id": "req_31",
+  "child_id": 1,
+  "device_id": "dev_3f9a...",
+  "kind": "extra_time",
+  "minutes": 15,
+  "granted_minutes": null,
+  "subject": null,
+  "reason": "Em làm nốt bài tập",
+  "state": "pending",
+  "message": "",
+  "created_at": "2026-12-28T12:35:00Z",
+  "decided_at": null
+}
+```
+Chỉ trả yêu cầu của con mình, lọc ngay trong câu truy vấn (chống IDOR). Bỏ `state` thì lấy tất cả.
+
+### `POST /api/v1/child-requests/{request_id}/decision` — phụ huynh trả lời (cần đăng nhập)
+
+Gửi: `{"decision": "approve", "minutes": 10, "message": "Xong bài rồi nghỉ nhé"}` hoặc `{"decision": "reject", "message": "Mai chơi tiếp con nhé"}`.
+Trả `200`: `{"request_id": "req_31", "state": "approved"}`.
+
+- `minutes` (1–240) chỉ dùng khi duyệt `extra_time`; bỏ trống thì lấy số phút trẻ xin. `message` không bắt buộc, bỏ trống thì server điền câu mặc định.
+- Duyệt `extra_time`: trong **cùng một giao dịch**, server đổi trạng thái, tạo lệnh `add_minutes` cho máy đã gửi yêu cầu, ghi `override_granted` và audit log. Giờ được cộng nhờ **lệnh**; `approved` chỉ để hiển thị, agent không tự cộng.
+- Duyệt `false_block`: server **không** tự sửa luật. Dashboard mở trang cấu hình để phụ huynh sửa rồi mới bấm duyệt, nên mọi thay đổi luật vẫn đi qua một chỗ có version và audit.
+- Lỗi: `404 not_found` (không phải của con mình), `409 already_decided`, `422 invalid_request`.
+
+---
+
+## 4d. WebSocket lệnh khẩn (dưới 5 giây)
+
+### `WS /api/v1/ws` (Bearer)
+
+Agent mở kết nối sau khi ghép đôi và giữ suốt. Token gửi trong header `Authorization: Bearer <access_token>` lúc bắt tay, **không** để trên URL vì URL bị ghi vào log.
+
+Server chỉ gửi một loại tin, **cùng dạng với phản hồi heartbeat** (bỏ `next_heartbeat_sec`), nên agent dùng lại đúng hàm xử lý heartbeat:
+```json
+{
+  "server_time": "2026-12-28T12:40:00Z",
+  "policy_version": 7,
+  "commands": [
+    {"id": "cmd_14", "type": "lock_now", "value": null, "created_at": "2026-12-28T12:40:00Z"}
+  ]
+}
+```
+
+- **Server gửi khi:** vừa kết nối (các lệnh còn chờ), phụ huynh gửi lệnh hoặc duyệt thêm giờ, phụ huynh lưu luật mới (`commands` rỗng, `policy_version` tăng).
+- **Agent nhận tin thì:** làm các lệnh có `id` chưa làm → gửi heartbeat **ngay** để ack bằng `acked_commands` → gọi `GET /api/v1/policy` nếu `policy_version` khác.
+- Agent không gửi gì qua WebSocket. Ack chỉ đi một đường là heartbeat.
+- **Dự phòng:** lệnh luôn nằm trong hàng đợi trước khi đẩy. WebSocket đứt thì lệnh vẫn tới ở heartbeat kế tiếp (tối đa 60 giây). Nhận hai lần cũng không sao vì agent nhớ `id` đã làm.
+- **Mỗi thiết bị một kết nối.** Kết nối mới thay kết nối cũ.
+
+| Mã đóng | `reason` | Agent làm gì |
+| --- | --- | --- |
+| `4401` | `token_expired` | Gọi `/token/refresh` rồi nối lại |
+| `4401` | `invalid_token \| revoked` | Ngừng nối lại, xử lý như mục 3.3 |
+| `4409` | `replaced` | Không nối lại (đã có kết nối mới hơn) |
+| Khác | | Nối lại sau 1, 2, 4… tối đa 30 giây |
+
+- Token chỉ kiểm lúc bắt tay, nên access token hết hạn hay được đổi thì kết nối đang mở vẫn dùng tiếp. Phụ huynh gỡ thiết bị thì server đóng ngay bằng `4401 revoked`.
+- Danh sách kết nối giữ trong bộ nhớ → server chạy **1 tiến trình** (`--workers 1`), giống rate limit hiện nay.
+- Agent cần thêm một thư viện WebSocket (server dùng `websockets`). Kết nối này cũng phải ghim chứng chỉ như HTTPS.
+- **Đo cho M4:** `acked_at - created_at` của từng lệnh, tối thiểu 30 mẫu, trên máy ảo có agent thật.
+
+---
+
+## 4e. Trang cho trẻ xem (NT5)
+
+### `POST /api/v1/child-view` (Bearer)
+
+Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
+
+- Khi trẻ bấm "Hôm nay em đã dùng gì", tray nhờ service gọi API này rồi mở trình duyệt ở `<địa chỉ server><path>`.
+- Mã dùng **1 lần, hạn 60 giây**. Server đổi mã lấy cookie `ogk_child` (`HttpOnly`, `SameSite=Lax`, chỉ cho `/child`, hạn 30 phút) và chuyển hướng ngay.
+- Vai trò `child-view` chỉ đọc: `/child` (cùng số liệu với báo cáo của phụ huynh) và `/child/audit` (nhật ký đổi luật, ẩn email và IP).
+- Lỗi: `401` (như mục 3), `429 rate_limited` (quá 20 lần / 10 phút / thiết bị).
+
+---
+
+## 4f. TLS và ghim chứng chỉ (F5)
+
+- `python -m server.tls init [IP hoặc tên máy...]` tạo chứng chỉ tự ký, có sẵn `localhost`, `127.0.0.1`, `10.0.2.2`. Khóa bí mật nằm trong `server/data/` (không commit).
+- Lệnh đó xuất chứng chỉ công khai ra `agent/server_tls.pem`. Chỉ máy chạy server demo mới commit tệp này, giống `server_pub.pem`.
+- Agent ghim bằng `ssl.create_default_context(cafile="server_tls.pem")`, dùng cho cả HTTPS và WebSocket. Chứng chỉ khác hoặc sai địa chỉ thì Python từ chối kết nối, agent giữ luật cũ.
+- Server chỉ nhận TLS 1.2 trở lên.
+
+---
+
+## 4g. Việc cần chốt và cần sửa ở agent
+
+**Khác với bản dự kiến trong README nhánh `feature/tray-recovery`:**
+
+| Agent đang gửi | Hợp đồng này | Lý do |
+| --- | --- | --- |
+| `kind`, `occurred_at` | `type`, `ts` | Đúng tên trường của đề |
+| `detail` (object tự do) | `subject`, `duration_sec`, `value` | Object tự do dễ lọt dữ liệu ngoài phạm vi NT2 |
+| `session_blocked` | `locked` | Đúng 9 loại của đề |
+| `clock_changed` kèm `expected` | `clock_changed` kèm `value` là số giây lệch | Phụ huynh đọc được ngay lệch bao nhiêu |
+| `ts` lấy từ giờ Windows | Giờ tin cậy | Lùi đồng hồ sẽ làm sai cả báo cáo |
+| Chỉ xóa id trong `accepted_ids` | Xóa cả `rejected` | 50 sự kiện lỗi ở đầu hàng đợi sẽ chặn mọi sự kiện phía sau |
+| Chưa gửi `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning` | Có | Thiếu thì không có top 10 và số lần bị chặn |
+
+`/child-requests/sync` giữ nguyên như agent đang gửi; `subject` là trường mới, không bắt buộc.
+
+**Cần cả nhóm chốt:**
+
+1. **Ghi ứng dụng được phép đã mở?** README của agent chọn không lưu, nhưng đề bắt buộc có top 10 ứng dụng. Đề xuất: ghi `app_start` / `app_stop` như bảng 4b, đồng thời sửa màn hình "Ứng dụng này ghi nhận gì về em" và PRIVACY.md cho khớp.
+2. **Tray hỏng thì có dừng heartbeat không?** Hiện D7 dừng cả heartbeat, nên `lock_now`, `unlock`, `add_minutes` không tới được máy, mà tray chạy bằng quyền của trẻ nên trẻ tự tắt được. Đề xuất: chỉ dừng gửi sự kiện hoạt động; heartbeat và WebSocket vẫn chạy, `used_sec_today` gửi số đang có.
+3. **Lệnh `wipe_data`** (mục 4b): server đã gửi, agent hiện bỏ qua vì chưa biết loại này. Minh thêm vào `apply_commands`.
 
 ---
 
@@ -305,3 +558,8 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 06/12 — chữ ký policy chạy thật: `GET /api/v1/policy`, bộ mẫu `docs/policy_signing_vectors.json`, lệnh `python -m server.signing init` (Thắng).
 - 07/12 — heartbeat chạy thật: ràng buộc trường, lệnh hết hạn sau 24 giờ, thêm `POST /api/v1/devices/{id}/commands` (Thắng).
 - 07/12 — đăng nhập phụ huynh F5 (mục 2b): bỏ chế độ tạm `OGK_DEV_PARENT_EMAIL`, thêm cookie phiên, CSRF, `GET /api/v1/me` (Thắng).
+- 28/12 — sự kiện theo lô (4b) chạy thật, việc agent cần sửa ở mục 4g (Thắng).
+- 28/12 — yêu cầu của trẻ (4c) chạy thật (Thắng).
+- 28/12 — WebSocket lệnh khẩn (4d) chạy thật (Thắng).
+- 28/12 — trang cho trẻ xem (4e) chạy thật (Thắng).
+- 28/12 — TLS (4f), xóa dữ liệu quá 90 ngày, lệnh `wipe_data` (Thắng).

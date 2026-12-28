@@ -6,9 +6,9 @@ Quy ước:
 """
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from server.db import Base
@@ -121,7 +121,7 @@ class WebSession(Base):
 
 
 class Command(Base):
-    """Lệnh chờ gửi xuống agent qua heartbeat: lock_now | unlock | add_minutes."""
+    """Lệnh chờ gửi xuống agent: lock_now | unlock | add_minutes | wipe_data."""
 
     __tablename__ = "commands"
 
@@ -166,3 +166,90 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(40))  # vd: policy.update, device.revoke
     old_value: Mapped[str | None] = mapped_column(Text)
     new_value: Mapped[str | None] = mapped_column(Text)
+
+
+class Event(Base):
+    """Sự kiện hoạt động, đúng 7 trường của đề (F3); id chỉ là khóa chính."""
+
+    __tablename__ = "events"
+    __table_args__ = (Index("ix_events_child_ts", "child_id", "ts"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime]
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(20))
+    subject: Mapped[str | None] = mapped_column(String(253))
+    duration_sec: Mapped[int | None]
+    policy_id: Mapped[int | None] = mapped_column(ForeignKey("policies.id", ondelete="SET NULL"))
+
+
+class EventReceipt(Base):
+    """Khóa chống trùng: id ngẫu nhiên đã nhận từ từng máy, tách khỏi 7 trường của sự kiện."""
+
+    __tablename__ = "event_receipts"
+
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+
+
+class DeviceSecurityLog(Base):
+    """Sự kiện an ninh của máy (D8): clock_changed | tray_failure | uninstalled."""
+
+    __tablename__ = "device_security_log"
+    __table_args__ = (Index("ix_security_child_ts", "child_id", "ts"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime]
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(20))
+    value: Mapped[int | None]
+
+
+class DailyUsage(Base):
+    """Thời gian dùng mỗi ngày (giờ VN), lấy từ used_sec_today của heartbeat."""
+
+    __tablename__ = "daily_usage"
+
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    used_sec: Mapped[int]
+
+
+class ChildRequest(Base):
+    """Trẻ xin thêm giờ hoặc báo chặn nhầm (NT3). Lời nhắn hai phía mã hóa AES-GCM."""
+
+    __tablename__ = "child_requests"
+    __table_args__ = (UniqueConstraint("device_id", "client_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    client_id: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(16))
+    minutes: Mapped[int | None]
+    subject: Mapped[str | None] = mapped_column(String(253))
+    reason_enc: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(8), default="pending")
+    granted_minutes: Mapped[int | None]
+    message_enc: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    decided_at: Mapped[datetime | None]
+
+
+class ChildViewToken(Base):
+    """Vai trò child-view: mã mở trang (code, dùng 1 lần) và phiên xem chỉ đọc (session)."""
+
+    __tablename__ = "child_view_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(8))
+    expires_at: Mapped[datetime]

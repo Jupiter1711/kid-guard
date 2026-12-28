@@ -2,19 +2,23 @@
 
 Agent gửi trạng thái → server ghi lại, trả giờ server, policy_version mới nhất và các lệnh
 chưa được xác nhận. Lệnh được gửi lại ở mỗi heartbeat cho tới khi agent báo đã làm (ack).
+WebSocket (mục 4d) đẩy đúng nội dung này ngay khi có lệnh mới.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from server import events
+from server.clock import iso_utc, to_naive_utc, vn_day
 from server.crud import latest_policy
 from server.devices import HEARTBEAT_SEC
-from server.models import AuditLog, Command, Device, DeviceStatus, utcnow
+from server.models import AuditLog, Command, DailyUsage, Device, DeviceStatus, utcnow
+from server.realtime import hub
 
 COMMAND_TTL = timedelta(hours=24)  # lệnh quá 24 giờ chưa làm thì bỏ, tránh "khóa ngay" từ hôm qua
-COMMAND_TYPES = {"lock_now", "unlock", "add_minutes"}
+OVERRIDE_TYPES = {"unlock", "add_minutes"}
 ADD_MINUTES_MAX = 240
 
 
@@ -31,10 +35,31 @@ def _parse_command_ids(ids: list[str]) -> list[int]:
     return out
 
 
-def to_naive_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(UTC).replace(tzinfo=None)
-    return dt
+def pending_payload(db: Session, device: Device, now: datetime) -> dict:
+    """Phần chung của phản hồi heartbeat và tin WebSocket."""
+    pending = db.scalars(
+        select(Command)
+        .where(
+            Command.device_id == device.id,
+            Command.acked_at.is_(None),
+            Command.created_at > now - COMMAND_TTL,
+        )
+        .order_by(Command.id)
+    ).all()
+    policy = latest_policy(db, device.child_id)
+    return {
+        "server_time": iso_utc(now),
+        "policy_version": policy.version if policy else 0,
+        "commands": [
+            {
+                "id": command_id(c),
+                "type": c.type,
+                "value": c.value,
+                "created_at": iso_utc(c.created_at),
+            }
+            for c in pending
+        ],
+    }
 
 
 def process_heartbeat(
@@ -58,6 +83,12 @@ def process_heartbeat(
     status.updated_at = now
     db.add(status)
 
+    usage = db.get(DailyUsage, (device.id, vn_day(now))) or DailyUsage(
+        device_id=device.id, day=vn_day(now), child_id=device.child_id
+    )
+    usage.used_sec = used_sec_today
+    db.add(usage)
+
     # Chỉ ack được lệnh của CHÍNH thiết bị này (không đụng được lệnh của máy khác)
     ack_ids = _parse_command_ids(acked_commands)
     if ack_ids:
@@ -71,37 +102,15 @@ def process_heartbeat(
             .values(acked_at=now)
         )
 
-    pending = db.scalars(
-        select(Command)
-        .where(
-            Command.device_id == device.id,
-            Command.acked_at.is_(None),
-            Command.created_at > now - COMMAND_TTL,
-        )
-        .order_by(Command.id)
-    ).all()
-    policy = latest_policy(db, device.child_id)
+    payload = pending_payload(db, device, now)
     db.commit()
-
-    return {
-        "server_time": now.replace(microsecond=0).isoformat() + "Z",
-        "policy_version": policy.version if policy else 0,
-        "commands": [
-            {
-                "id": command_id(c),
-                "type": c.type,
-                "value": c.value,
-                "created_at": c.created_at.replace(microsecond=0).isoformat() + "Z",
-            }
-            for c in pending
-        ],
-        "next_heartbeat_sec": HEARTBEAT_SEC,
-    }
+    return {**payload, "next_heartbeat_sec": HEARTBEAT_SEC}
 
 
-def enqueue_command(
+def add_command(
     db: Session, device: Device, cmd_type: str, value: int | None, parent_id: int, ip: str | None
 ) -> Command:
+    """Xếp lệnh vào hàng đợi, chưa commit để người gọi gộp vào giao dịch của mình."""
     cmd = Command(device_id=device.id, type=cmd_type, value=value)
     db.add(cmd)
     db.flush()
@@ -114,5 +123,15 @@ def enqueue_command(
             new_value=f"{device.id} value={value}",
         )
     )
+    if cmd_type in OVERRIDE_TYPES:
+        events.record(db, device, "override_granted")
+    return cmd
+
+
+def enqueue_command(
+    db: Session, device: Device, cmd_type: str, value: int | None, parent_id: int, ip: str | None
+) -> Command:
+    cmd = add_command(db, device, cmd_type, value, parent_id, ip)
     db.commit()
+    hub.notify(device.id)
     return cmd
