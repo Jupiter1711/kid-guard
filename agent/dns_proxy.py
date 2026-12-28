@@ -4,6 +4,7 @@ import html
 import json
 import os
 import socket
+import sqlite3
 import struct
 import threading
 import time
@@ -285,13 +286,25 @@ def default_policy_cache_path() -> Path:
     return Path(__file__).resolve().with_name("dns_policy_cache.json")
 
 
+def default_agent_db_path() -> Path:
+    override = os.environ.get("OGK_AGENT_DB")
+    if override:
+        return Path(override)
+    program_data = os.environ.get("ProgramData")
+    if program_data:
+        return Path(program_data) / "OpenGuardKids" / "agent.db"
+    return Path(__file__).resolve().with_name("agent.db")
+
+
 POLICY_CACHE_FILE = default_policy_cache_path()
+AGENT_DB_FILE = default_agent_db_path()
 
 allowed: set[str] = set()
 blocked: set[str] = set()
 blocked_categories: set[str] = set(DEFAULT_BLOCKED_CATEGORIES)
 safesearch_enabled: bool = True
 policy_version: int | None = None
+verified_paired_version: int | None = None
 log_lock = threading.Lock()
 
 
@@ -396,6 +409,7 @@ def apply_policy(
     *,
     persist: bool = False,
     cache_path: Path | None = None,
+    force: bool = False,
 ) -> bool:
     global allowed, blocked, blocked_categories, policy_version, safesearch_enabled
     if not isinstance(policy, dict):
@@ -403,7 +417,7 @@ def apply_policy(
     version = policy.get("version")
     if isinstance(version, bool) or not isinstance(version, int) or version < 0:
         return False
-    if policy_version is not None and version <= policy_version:
+    if not force and policy_version is not None and version <= policy_version:
         if version < policy_version:
             log(f"ignoring older policy v{version} (current v{policy_version})")
         return False
@@ -464,9 +478,104 @@ def load_cached_policy(path: Path | None = None) -> bool:
     return False
 
 
-def poll_policy(*, persist: bool = False):
+def read_agent_db_settings(db_path: Path | None = None) -> dict[str, object]:
+    """Đọc các khóa cấu hình ghép đôi ('device', 'server', 'signed') từ SQLite agent.db."""
+    target = default_agent_db_path() if db_path is None else db_path
+    if not target.exists():
+        return {}
+    try:
+        conn = sqlite3.connect(target, timeout=0.25)
+        try:
+            rows = conn.execute(
+                "SELECT key, value FROM settings WHERE key IN ('device', 'server', 'signed')"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    parsed: dict[str, object] = {}
+    for key, raw in rows:
+        try:
+            parsed[str(key)] = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+    return parsed
+
+
+def sync_paired_policy_from_agent_db(
+    db_path: Path | None = None,
+    *,
+    pubkey_path: Path | None = None,
+    persist: bool = True,
+    cache_path: Path | None = None,
+) -> tuple[bool, bool]:
+    """Nạp và xác thực Ed25519 gói luật 'signed' của máy đã ghép từ SQLite agent.db.
+
+    Trả về `(is_paired, applied)`:
+    - `is_paired=True`: máy đã ghép đôi (`settings.device` tồn tại) -> KHÔNG lùi về `/policy` cũ.
+    - `applied=True`: vừa xác thực chữ ký Ed25519 thành công và cập nhật luật DNS mới.
+    """
+    global verified_paired_version
+    saved = read_agent_db_settings(db_path)
+    device_info = saved.get("device")
+    if not isinstance(device_info, dict):
+        return False, False
+
+    envelope = saved.get("signed")
+    child_id = device_info.get("child_id")
+    if not isinstance(envelope, dict) or type(child_id) is not int:
+        return True, False
+
+    key_file = (
+        Path(__file__).resolve().with_name("server_pub.pem") if pubkey_path is None else pubkey_path
+    )
+    if not key_file.exists():
+        log(f"paired device found in agent.db but missing public key {key_file}")
+        return True, False
+
+    try:
+        pubkey_pem = key_file.read_text(encoding="utf-8")
+    except OSError as error:
+        log(f"cannot read public key {key_file} ({error})")
+        return True, False
+
+    if __package__:
+        from .dns_service import verify_signed_policy_envelope
+    else:
+        from dns_service import verify_signed_policy_envelope
+
+    verdict, verified_policy = verify_signed_policy_envelope(
+        envelope,
+        public_key_pem=pubkey_pem,
+        expected_child_id=child_id,
+        current_version=verified_paired_version,
+    )
+    if verdict == "accept" and verified_policy is not None:
+        applied = apply_policy(verified_policy, persist=persist, cache_path=cache_path, force=True)
+        if applied:
+            verified_paired_version = verified_policy["version"]
+            return True, True
+    elif verdict not in ("unchanged",):
+        log(f"rejected signed policy in agent.db ({verdict})")
+    return True, False
+
+
+def poll_policy(
+    *,
+    persist: bool = False,
+    use_agent_db: bool = False,
+    agent_db_path: Path | None = None,
+    pubkey_path: Path | None = None,
+):
     while True:
         try:
+            if use_agent_db:
+                is_paired, _ = sync_paired_policy_from_agent_db(
+                    agent_db_path, pubkey_path=pubkey_path, persist=persist
+                )
+                if is_paired:
+                    time.sleep(POLL_SECONDS)
+                    continue
             # SERVER comes from our own config (http/https only); replaced in G2
             with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:  # noqa: S310
                 policy = json.loads(response.read().decode("utf-8"))
@@ -680,12 +789,33 @@ def serve_udp_socket(sock: socket.socket, stop_event: threading.Event | None = N
 
 
 def main():
+    global UPSTREAM
+    if not os.environ.get("OGK_UPSTREAM"):
+        try:
+            if __package__:
+                from . import dns_guard
+            else:
+                import dns_guard
+
+            resolved = dns_guard.resolve_upstream_dns(fallback=UPSTREAM[0])
+            UPSTREAM = (resolved, UPSTREAM[1])
+        except Exception as error:
+            log(f"using default upstream {UPSTREAM[0]} ({error})")
+
     log(
         f"loaded {len(CATEGORY_MAP)} categorized domains, "
         f"default blocked categories={sorted(blocked_categories)}"
     )
-    load_cached_policy()
-    threading.Thread(target=poll_policy, kwargs={"persist": True}, daemon=True).start()
+    is_paired, applied_from_db = sync_paired_policy_from_agent_db(persist=True)
+    if not applied_from_db:
+        load_cached_policy()
+    if is_paired and not applied_from_db:
+        log("paired device detected in agent.db; waiting for signed policy from service")
+    threading.Thread(
+        target=poll_policy,
+        kwargs={"persist": True, "use_agent_db": True},
+        daemon=True,
+    ).start()
     web = ThreadingHTTPServer((SINKHOLE, BLOCK_PAGE_PORT), BlockPage)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     sockets = bind_dns_sockets()

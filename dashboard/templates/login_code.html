@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Nhập mã đăng nhập · OpenGuard Kids{% endblock %}
+{% block body %}
+  <h1>Nhập mã trên điện thoại</h1>
+  <p class="muted">Mở ứng dụng xác thực và nhập mã 6 số của OpenGuard Kids.</p>
+  {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="/login/code">
+    <label for="code">Mã 6 số</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required autofocus>
+    <button type="submit">Đăng nhập</button>
+  </form>
+  <p class="muted">Mất điện thoại? Nhờ admin của server tắt đăng nhập hai bước giúp bạn. <a href="/login">Đăng nhập lại từ đầu</a></p>
+{% endblock %}

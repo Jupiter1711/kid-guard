@@ -100,12 +100,28 @@ def disconnect_child(session):
         servicemanager.LogErrorMsg(f"Không ngắt được phiên {session}: {exc.winerror}")
 
 
-def monitor_apps(controller, writes):
+def update_apps(started, running, now, writes, *, ended_at=None):
+    # A multi-process app counts once until its last process exits.
+    for name in sorted(started.keys() - running):
+        duration = int(now - started.pop(name))
+        detail = {"name": name, "duration_sec": duration}
+        writes.event("app_stop", detail, when=ended_at)
+    for name in sorted(running - started.keys()):
+        started[name] = now
+        writes.event("app_start", {"name": name})
+
+
+def monitor_apps(controller, writes, device):
+    started = {}
+    last_tick = last_time = None
     while not controller.stop.wait(1):
         child = active_child()
         policy = controller.policy
         apps = policy.get("apps")
-        if child and isinstance(apps, dict):
+        collecting = device and device.cached and not device.tokens.get("revoked")
+        running = set() if collecting and not controller.paused.is_set() else None
+        if child:
+            rules = apps.get("rules") if isinstance(apps, dict) else None
 
             def current(child=child, policy=policy):
                 session = active_child()
@@ -116,10 +132,34 @@ def monitor_apps(controller, writes):
                     and not controller.stop.is_set()
                 )
 
-            for message in enforce(child[0], apps.get("rules"), current):
+            for name, message in enforce(child[0], rules, current, running):
                 if not controller.paused.is_set():
                     writes.blocks.append((controller.day, message))
+                    if collecting:
+                        writes.event("blocked_app", {"name": name})
                 controller.app_notice = (time.monotonic() + 6, message)
+            if controller.policy is not policy and not controller.paused.is_set():
+                continue
+            idle_limit = controller.time_policy.idle_limit_seconds
+            if running is not None and (not current() or (idle_limit and child[1] >= idle_limit)):
+                running = set()
+        if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
+            started.clear()
+        else:
+            tick = time.monotonic()
+            now = writes.event_time
+            # End the previous interval before sleep or midnight, on its own report day.
+            if (
+                started
+                and last_time
+                and now
+                and (tick - last_tick > 5 or last_time.date() != now.date())
+            ):
+                update_apps(started, set(), last_tick, writes, ended_at=last_time)
+            last_tick, last_time = tick, now
+            update_apps(started, running, tick, writes)
+    if started and not controller.paused.is_set() and not device.tokens.get("revoked"):
+        update_apps(started, set(), time.monotonic(), writes)
 
 
 def restart_tray():
@@ -143,12 +183,13 @@ class PendingWrites:
     def __init__(self, store):
         self.store = store
         self.events = deque()
+        self.event_time = None
         self.blocks = deque()
         self.settings = {}
         self.pause_change = None
 
-    def event(self, kind, detail):
-        self.events.append(self.store.make_event(kind, detail))
+    def event(self, kind, detail, *, when=None):
+        self.events.append(self.store.make_event(kind, detail, when or self.event_time))
 
     def flush(self):
         try:
@@ -240,10 +281,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
         controller.app_notice = (time.monotonic() + 6, str(event["message_vi"]))
         if not controller.paused.is_set():
             writes.blocks.append((controller.day, f"Web: {event['domain']}"))
-            writes.event(
-                "blocked_domain",
-                {"subject": event["domain"], "reason": event["reason"]},
-            )
+            detail = {"subject": event["domain"], "reason": event["reason"]}
+            if isinstance(event.get("policy_version"), int):
+                detail["policy_version"] = event["policy_version"]
+            writes.event("blocked_domain", detail)
 
     dns_started = False
     applied_dns_policy = None
@@ -259,7 +300,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
             dns_runtime, controller, store, device, applied_dns_policy, pubkey_pem
         )
 
-    monitor = threading.Thread(target=monitor_apps, args=(controller, writes), daemon=True)
+    monitor = threading.Thread(target=monitor_apps, args=(controller, writes, device), daemon=True)
     monitor.start()
     poller.start()
     start = datetime.fromisoformat(saved_time) if saved_time else datetime.now(VIETNAM)
@@ -310,8 +351,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                     writes.settings["trusted_time"] = clock.anchor.isoformat()
                 now = time.monotonic()
                 local = clock.now(now)
-                if not watch.paused and clock.detect_change(datetime.now(VIETNAM), now):
-                    writes.event("clock_changed", {"expected": local.isoformat()})
+                writes.event_time = local
+                wall = datetime.now(VIETNAM)
+                if not watch.paused and clock.detect_change(wall, now):
+                    writes.event("clock_changed", {"value": int((wall - local).total_seconds())})
                 limit = controller.time_policy.idle_limit_seconds
                 device.state = (
                     "locked" if not child else "idle" if limit and idle >= limit else "active"
@@ -322,7 +365,11 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 controller.last_tick = time.monotonic()
                 blocked = child is not None
             else:
+                warned = controller.warned.copy()
                 blocked = controller.step(child is None, idle, local, commands, confirmed)
+                if device and not watch.paused:
+                    for _ in controller.warned - warned:
+                        writes.event("quota_warning", {})
             if commands or confirmed:
                 writes.settings["usage"] = controller.snapshot()
             if blocked and child:
@@ -343,6 +390,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 "collecting": not watch.paused,
                 "notice": message if time.monotonic() < expires else controller.notice,
                 "online": controller.online,
+                "offline_warning": controller.offline_warning(),
             }
             if controller.last_tick - controller.last_save >= 5:
                 writes.settings["usage"] = controller.snapshot()
@@ -357,10 +405,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
             dns_proxy.unregister_block_listener(on_dns_block)
             if dns_started:
                 dns_runtime.stop()
+        monitor.join(timeout=1)
         writes.settings["usage"] = controller.snapshot()
         if not writes.flush():
             servicemanager.LogErrorMsg("Agent stopped with unsaved data")
-        monitor.join(timeout=1)
         poller.join(timeout=6)
 
 
@@ -405,7 +453,14 @@ class KidsService(win32serviceutil.ServiceFramework):
                 self.stop.wait(1)
         if self.stop.is_set():
             return
+        if __package__:
+            from .network import watch_adapters
+        else:
+            from network import watch_adapters
+
         with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
+            network = threading.Thread(target=watch_adapters, args=(self.controller,), daemon=True)
+            network.start()
             run(
                 self.controller,
                 self.store,

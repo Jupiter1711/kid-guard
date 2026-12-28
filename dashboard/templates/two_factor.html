@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
+{% macro proof() %}
+      <label for="password">Mật khẩu đang dùng</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+      <label for="code">Mã 6 số trên điện thoại</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+{% endmacro %}
+{% block title %}Đăng nhập hai bước · OpenGuard Kids{% endblock %}
+{% block body %}
+  <a class="back" href="/">← Trang chính</a>
+  <h1>Đăng nhập hai bước</h1>
+  <p class="muted">Đăng nhập cần thêm mã trên điện thoại của bạn. Người khác biết mật khẩu cũng không vào được.</p>
+  {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
+
+  {% if parent.totp_secret %}
+  <div class="card">
+    <h3>Đang bật</h3>
+    <p>Đổi điện thoại thì tắt ở đây bằng mã trên điện thoại cũ, rồi bật lại trên điện thoại mới.</p>
+    <form method="post" action="/account/two-factor/disable">
+      {{ csrf() }}
+      {{ proof() }}
+      <button type="submit" class="danger">Tắt đăng nhập hai bước</button>
+    </form>
+  </div>
+  {% else %}
+  <div class="card">
+    <h3>Bước 1. Thêm khóa vào điện thoại</h3>
+    <p>Cài một ứng dụng xác thực, ví dụ Google Authenticator hoặc Microsoft Authenticator.</p>
+    <p>Đang mở trang này trên điện thoại đó thì bấm nút dưới. Không thì trong ứng dụng chọn nhập khóa thiết lập rồi gõ khóa này, loại <b>dựa trên thời gian</b>:</p>
+    <div class="code" style="font-size: 18px; letter-spacing: 1px">{{ secret }}</div>
+    <div class="actions"><a class="button small quiet" href="{{ setup_uri }}">Mở ứng dụng xác thực</a></div>
+    <p class="muted">Không gửi khóa này cho ai. Bật xong thì trang này không hiện lại khóa nữa.</p>
+  </div>
+  <div class="card">
+    <h3>Bước 2. Nhập mã để bật</h3>
+    <form method="post" action="/account/two-factor/enable">
+      {{ csrf() }}
+      <input type="hidden" name="sealed" value="{{ sealed }}">
+      {{ proof() }}
+      <button type="submit">Bật đăng nhập hai bước</button>
+    </form>
+  </div>
+  {% endif %}
+{% endblock %}

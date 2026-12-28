@@ -51,7 +51,7 @@ def dialog(kind):
             current = status()
             text = "Máy tính giờ sử dụng để áp dụng lịch và lưu số lần bị chặn trên máy. Máy kiểm tra tên và mã băm ứng dụng để áp dụng luật. "
             if current.get("paired"):
-                text += "Khi có mạng, máy gửi giờ đã dùng, trạng thái phiên, phiên bản luật, giờ máy, sự kiện khóa và đổi giờ, cùng yêu cầu em gửi cho phụ huynh."
+                text += "Máy ghi tên tệp ứng dụng và thời gian mở khi em dùng máy. Khi có mạng, máy gửi thông tin này, giờ đã dùng, trạng thái phiên, phiên bản luật, giờ máy, sự kiện khóa và đổi giờ, cùng yêu cầu em gửi cho phụ huynh."
             else:
                 text += "Máy chưa ghép hoặc đã bị gỡ. Yêu cầu chưa được gửi."
             if not current.get("collecting"):
@@ -118,6 +118,8 @@ def main():
                     title += " · Tạm dừng ghi hoạt động"
                 if data.get("online") is False:
                     title += " · Ngoại tuyến"
+                if data.get("offline_warning"):
+                    title = "Mất kết nối 7 ngày · " + title
                 notice = data.get("notice", "")
             except (OSError, ValueError, http.client.HTTPException):
                 title, notice = "Mất kết nối service", ""

@@ -197,6 +197,8 @@ def verify_signed_policy_envelope(
     """
     if not isinstance(envelope, dict):
         return "reject_signature", None
+    if "kid" in envelope and envelope.get("kid") != "k1":
+        return "reject_signature", None
     policy = envelope.get("policy")
     sig = envelope.get("sig")
     if not isinstance(policy, dict) or not isinstance(sig, str):
@@ -272,6 +274,7 @@ class HeartbeatPolicySync:
         self.cache_path = cache_path
         self.next_heartbeat_sec: int = 60
         self.revoked: bool = False
+        self._verified_version: int | None = None
 
     def _get_public_key_pem(self) -> str | None:
         if self._inline_pubkey_pem:
@@ -392,10 +395,15 @@ class HeartbeatPolicySync:
             envelope,
             public_key_pem=pubkey_pem,
             expected_child_id=int(creds["child_id"]),
-            current_version=dns_proxy.policy_version,
+            current_version=self._verified_version,
         )
         if verdict == "accept" and verified_policy is not None:
-            return dns_proxy.apply_policy(verified_policy, persist=True, cache_path=self.cache_path)
+            applied = dns_proxy.apply_policy(
+                verified_policy, persist=True, cache_path=self.cache_path, force=True
+            )
+            if applied:
+                self._verified_version = verified_policy["version"]
+            return applied
         if verdict != "unchanged":
             dns_proxy.log(f"rejected /api/v1/policy envelope: {verdict}")
             return False
@@ -421,6 +429,8 @@ class DNSProxyRuntime:
         sinkhole_ip: str | None = None,
         block_page_port: int | None = None,
         cache_path: Path | None = None,
+        agent_db_path: Path | None = None,
+        upstream_ip: str | None = None,
         sync_mode: str = "auto",
         heartbeat_sync: HeartbeatPolicySync | None = None,
         manage_os_protection: bool = False,
@@ -431,6 +441,8 @@ class DNSProxyRuntime:
             dns_proxy.BLOCK_PAGE_PORT if block_page_port is None else block_page_port
         )
         self.cache_path = cache_path
+        self.agent_db_path = agent_db_path
+        self.upstream_ip = upstream_ip
         self.sync_mode = sync_mode
         self.heartbeat_sync = heartbeat_sync or HeartbeatPolicySync(cache_path=cache_path)
         self.manage_os_protection = manage_os_protection
@@ -440,6 +452,7 @@ class DNSProxyRuntime:
         self.http_server: ThreadingHTTPServer | None = None
         self._threads: list[threading.Thread] = []
         self._started = False
+        self._os_protection_enabled = False
         self._verified_version: int | None = None
 
     def apply_signed_envelope(
@@ -450,95 +463,85 @@ class DNSProxyRuntime:
         expected_child_id: int | None = None,
     ) -> tuple[str, bool]:
         """Điểm nối trực tiếp cho Agent Service của Minh truyền gói policy đã ký sang DNS Proxy."""
-        baseline = (
-            self._verified_version
-            if self._verified_version is not None
-            else dns_proxy.policy_version
-        )
         verdict, policy = verify_signed_policy_envelope(
             envelope,
             public_key_pem=public_key_pem,
             expected_child_id=expected_child_id,
-            current_version=baseline,
+            current_version=self._verified_version,
         )
-        if policy is not None and (
-            verdict == "accept" or (verdict == "unchanged" and self._verified_version is None)
-        ):
-            if self._verified_version is None and dns_proxy.policy_version == policy["version"]:
-                dns_proxy.policy_version = None
-            applied = dns_proxy.apply_policy(policy, persist=True, cache_path=self.cache_path)
+        if verdict == "accept" and policy is not None:
+            applied = dns_proxy.apply_policy(
+                policy, persist=True, cache_path=self.cache_path, force=True
+            )
             if applied:
                 self._verified_version = policy["version"]
                 return "accept", True
         return verdict, False
 
+    def _sync_from_agent_db(self) -> bool:
+        """Nếu máy đã ghép đôi qua `agent.db` (Minh's `device.py`), áp dụng gói luật đã ký Ed25519."""
+        saved = dns_proxy.read_agent_db_settings(self.agent_db_path)
+        device_info = saved.get("device")
+        if not isinstance(device_info, dict):
+            return False
+
+        envelope = saved.get("signed")
+        child_id = device_info.get("child_id")
+        if not isinstance(envelope, dict) or type(child_id) is not int:
+            return True
+
+        pubkey_pem = self.heartbeat_sync._get_public_key_pem()
+        if not pubkey_pem:
+            dns_proxy.log("missing server_pub.pem; cannot verify signed policy in agent.db")
+            return True
+
+        verdict, _ = self.apply_signed_envelope(
+            envelope,
+            public_key_pem=pubkey_pem,
+            expected_child_id=child_id,
+        )
+        if verdict not in ("accept", "unchanged"):
+            dns_proxy.log(f"rejected signed policy from agent.db: {verdict}")
+        return True
+
     def _sync_loop(self) -> None:
         while not self.stop_event.is_set():
             wait_sec = dns_proxy.POLL_SECONDS
             if self.sync_mode in ("auto", "heartbeat"):
-                creds = load_device_credentials(self.heartbeat_sync.credentials_path)
-                if creds is not None:
-                    try:
-                        self.heartbeat_sync.sync_once()
-                    except OSError as error:
-                        dns_proxy.log(f"heartbeat sync error ({error}), keeping cached policy")
-                    wait_sec = self.heartbeat_sync.next_heartbeat_sec
-                elif self.sync_mode == "auto":
-                    try:
-                        url = f"{self.heartbeat_sync.server_url}/policy"
-                        with urllib.request.urlopen(url, timeout=5) as resp:  # noqa: S310
-                            legacy_policy = json.loads(resp.read().decode("utf-8"))
-                        dns_proxy.apply_policy(
-                            legacy_policy, persist=True, cache_path=self.cache_path
-                        )
-                    except (OSError, ValueError) as error:
-                        dns_proxy.log(f"cannot reach legacy /policy ({error}), keeping last policy")
-            if self.manage_os_protection:
+                if self._sync_from_agent_db():
+                    wait_sec = dns_proxy.POLL_SECONDS
+                else:
+                    creds = load_device_credentials(self.heartbeat_sync.credentials_path)
+                    if creds is not None:
+                        try:
+                            self.heartbeat_sync.sync_once()
+                        except OSError as error:
+                            dns_proxy.log(f"heartbeat sync error ({error}), keeping cached policy")
+                        wait_sec = self.heartbeat_sync.next_heartbeat_sec
+                    elif self.sync_mode == "auto":
+                        try:
+                            url = f"{self.heartbeat_sync.server_url}/policy"
+                            with urllib.request.urlopen(url, timeout=5) as resp:  # noqa: S310
+                                legacy_policy = json.loads(resp.read().decode("utf-8"))
+                            dns_proxy.apply_policy(
+                                legacy_policy, persist=True, cache_path=self.cache_path
+                            )
+                        except (OSError, ValueError) as error:
+                            dns_proxy.log(
+                                f"cannot reach legacy /policy ({error}), keeping last policy"
+                            )
+            if self._os_protection_enabled:
                 dns_guard.ensure_loopback_dns()
             self.stop_event.wait(wait_sec)
 
-    def start(self) -> None:
-        if self._started:
-            return
-        self.stop_event.clear()
-        dns_proxy.load_cached_policy(self.cache_path)
-        if self.manage_os_protection:
-            dns_guard.enable_all_protections()
-
-        self.http_server = ThreadingHTTPServer(
-            (self.sinkhole_ip, self.block_page_port), dns_proxy.BlockPage
-        )
-        http_thread = threading.Thread(
-            target=self.http_server.serve_forever, name="ogk-dns-http", daemon=True
-        )
-        http_thread.start()
-        self._threads.append(http_thread)
-
-        self.sockets = dns_proxy.bind_dns_sockets(port=self.dns_port)
-        for idx, sock in enumerate(self.sockets):
-            udp_thread = threading.Thread(
-                target=dns_proxy.serve_udp_socket,
-                args=(sock, self.stop_event),
-                name=f"ogk-dns-udp-{idx}",
-                daemon=True,
-            )
-            udp_thread.start()
-            self._threads.append(udp_thread)
-
-        if self.sync_mode != "external":
-            sync_thread = threading.Thread(target=self._sync_loop, name="ogk-dns-sync", daemon=True)
-            sync_thread.start()
-            self._threads.append(sync_thread)
-
-        self._started = True
-
-    def stop(self) -> None:
-        if not self._started:
-            return
+    def _cleanup(self) -> None:
         self.stop_event.set()
         if self.http_server is not None:
-            self.http_server.shutdown()
-            self.http_server.server_close()
+            try:
+                self.http_server.shutdown()
+                self.http_server.server_close()
+            except OSError:
+                pass
             self.http_server = None
         for sock in self.sockets:
             try:
@@ -549,9 +552,82 @@ class DNSProxyRuntime:
         for thread in self._threads:
             thread.join(timeout=2)
         self._threads.clear()
-        if self.manage_os_protection:
+        if self._os_protection_enabled:
             dns_guard.disable_all_protections()
+            self._os_protection_enabled = False
         self._started = False
+
+    def start(self) -> None:
+        if self._started:
+            return
+        self.stop_event.clear()
+        if not self._sync_from_agent_db():
+            dns_proxy.load_cached_policy(self.cache_path)
+
+        # Phát hiện DNS Upstream thật của hệ điều hành TRƯỚC khi đổi card mạng sang 127.0.0.1
+        resolved_upstream: str | None = None
+        if self.manage_os_protection:
+            resolved_upstream = dns_guard.resolve_upstream_dns(
+                upstream_ip=self.upstream_ip, fallback=dns_proxy.UPSTREAM[0]
+            )
+            dns_proxy.UPSTREAM = (resolved_upstream, dns_proxy.UPSTREAM[1])
+
+        try:
+            # 1. Mở socket UDP DNS (cổng 53) & khởi chạy luồng lắng nghe TRƯỚC khi đổi DNS hệ thống
+            self.sockets = dns_proxy.bind_dns_sockets(port=self.dns_port)
+            for idx, sock in enumerate(self.sockets):
+                udp_thread = threading.Thread(
+                    target=dns_proxy.serve_udp_socket,
+                    args=(sock, self.stop_event),
+                    name=f"ogk-dns-udp-{idx}",
+                    daemon=True,
+                )
+                udp_thread.start()
+                self._threads.append(udp_thread)
+
+            # 2. Mở HTTP BlockPage theo chế độ an toàn (cổng 80 bận vẫn giữ DNS cổng 53 thông mạng)
+            try:
+                self.http_server = ThreadingHTTPServer(
+                    (self.sinkhole_ip, self.block_page_port), dns_proxy.BlockPage
+                )
+            except OSError as error:
+                dns_proxy.log(
+                    f"block page http://{self.sinkhole_ip}:{self.block_page_port} unavailable "
+                    f"({error}); continuing DNS proxy without HTTP block page"
+                )
+                self.http_server = None
+            else:
+                http_thread = threading.Thread(
+                    target=self.http_server.serve_forever, name="ogk-dns-http", daemon=True
+                )
+                http_thread.start()
+                self._threads.append(http_thread)
+
+            # 3. CHỈ bật đổi DNS Loopback & Firewall SAU KHI socket UDP 53 đã lắng nghe thành công
+            if self.manage_os_protection:
+                status = dns_guard.enable_all_protections(upstream_ip=resolved_upstream)
+                self._os_protection_enabled = bool(
+                    status.get("dns") or status.get("firewall") or status.get("browser_doh_policy")
+                )
+                if not status.get("dns"):
+                    dns_proxy.log(f"OS DNS loopback protection incomplete: {status}")
+
+            if self.sync_mode != "external":
+                sync_thread = threading.Thread(
+                    target=self._sync_loop, name="ogk-dns-sync", daemon=True
+                )
+                sync_thread.start()
+                self._threads.append(sync_thread)
+        except Exception:
+            self._cleanup()
+            raise
+
+        self._started = True
+
+    def stop(self) -> None:
+        if not self._started and not self._os_protection_enabled and not self.sockets:
+            return
+        self._cleanup()
 
 
 try:
@@ -585,6 +661,8 @@ try:
             self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
             self.runtime.stop()
             win32event.SetEvent(self.hWaitStop)
+
+        SvcShutdown = SvcStop
 
 except ImportError:
     OGKDNSService = None  # type: ignore[assignment,misc]

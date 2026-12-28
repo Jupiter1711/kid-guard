@@ -50,3 +50,22 @@ def test_protected_paths(tmp_path, monkeypatch, relative):
     monkeypatch.setattr(apps.psutil, "process_iter", lambda: [proc])
     assert not list(apps.enforce(2, [{"name": path.name, "action": "block"}], lambda: True))
     proc.terminate.assert_not_called()
+
+
+def test_activity_ignores_blocked_and_other_sessions_with_empty_rules(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPUTERNAME", "vm")
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "Windows"))
+    processes = []
+    for pid, name in enumerate(["Editor.exe", "EDITOR.exe", "other.exe", "game.exe"], 10):
+        proc = Mock(pid=pid)
+        proc.exe.return_value = str(tmp_path / name)
+        proc.username.return_value = r"VM\be"
+        processes.append(proc)
+    monkeypatch.setattr(apps, "session_id", lambda pid: 3 if pid == 12 else 2)
+    monkeypatch.setattr(apps.psutil, "process_iter", lambda: processes)
+    running = set()
+    list(apps.enforce(2, [], lambda: True, running))
+    assert running == {"editor.exe", "game.exe"}
+    running.clear()
+    list(apps.enforce(2, [{"name": "game.exe", "action": "block"}], lambda: True, running))
+    assert running == {"editor.exe"}

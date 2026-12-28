@@ -9,6 +9,7 @@ Gồm 3 cơ chế phòng vệ trên Windows 10/11 (yêu cầu quyền Administra
 """
 
 import ipaddress
+import json
 import os
 import subprocess
 import sys
@@ -346,16 +347,129 @@ def ensure_loopback_dns(runner: CommandRunner = run_system_command) -> bool:
     return True
 
 
+def default_upstream_state_path() -> Path:
+    override = os.environ.get("OGK_UPSTREAM_STATE")
+    if override:
+        return Path(override)
+    program_data = os.environ.get("ProgramData")
+    if program_data:
+        return Path(program_data) / "OpenGuardKids" / "dns_upstream.json"
+    return Path(__file__).resolve().with_name("dns_upstream.json")
+
+
+def is_valid_upstream_ipv4(value: str) -> bool:
+    try:
+        addr = ipaddress.IPv4Address(value.strip())
+    except (ValueError, AttributeError):
+        return False
+    return not (addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast)
+
+
+def save_upstream_dns(upstream_ip: str, path: Path | None = None) -> bool:
+    if not is_valid_upstream_ipv4(upstream_ip):
+        return False
+    target = default_upstream_state_path() if path is None else path
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"upstream_ip": upstream_ip.strip()}, indent=2)
+        with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def load_saved_upstream_dns(path: Path | None = None) -> str | None:
+    target = default_upstream_state_path() if path is None else path
+    if not target.exists():
+        return None
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    raw = data.get("upstream_ip") if isinstance(data, dict) else None
+    if isinstance(raw, str) and is_valid_upstream_ipv4(raw):
+        return raw.strip()
+    return None
+
+
+def detect_system_upstream_dns(runner: CommandRunner = run_system_command) -> str | None:
+    """Phát hiện địa chỉ DNS IPv4 thật của card mạng đang hoạt động TRƯỚC khi đổi về 127.0.0.1."""
+    if sys.platform != "win32" and runner is run_system_command:
+        return None
+    script = (
+        "Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { "
+        "(Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4).ServerAddresses "
+        "} | Where-Object { $_ -and $_ -notlike '127.*' -and $_ -ne '0.0.0.0' } "
+        "| Select-Object -First 1"
+    )
+    res = runner([_powershell_binary(), "-NoProfile", "-Command", script])
+    if res.returncode != 0:
+        return None
+    for line in res.stdout.splitlines():
+        candidate = line.strip()
+        if is_valid_upstream_ipv4(candidate):
+            return candidate
+    return None
+
+
+def resolve_upstream_dns(
+    upstream_ip: str | None = None,
+    *,
+    fallback: str = "10.0.2.3",
+    runner: CommandRunner = run_system_command,
+    state_path: Path | None = None,
+) -> str:
+    """Xác định DNS Upstream thật an toàn (tránh hardcode 10.0.2.3 gây mất mạng trên Wi-Fi/LAN)."""
+    if upstream_ip and is_valid_upstream_ipv4(upstream_ip):
+        return upstream_ip.strip()
+    env_override = os.environ.get("OGK_UPSTREAM", "").strip()
+    if env_override and is_valid_upstream_ipv4(env_override):
+        return env_override
+    detected = detect_system_upstream_dns(runner=runner)
+    if detected:
+        save_upstream_dns(detected, path=state_path)
+        return detected
+    saved = load_saved_upstream_dns(path=state_path)
+    if saved:
+        return saved
+    return fallback
+
+
 def enable_all_protections(
     upstream_ip: str | None = None,
     runner: CommandRunner = run_system_command,
     reg_module: object | None = None,
+    state_path: Path | None = None,
 ) -> dict[str, bool]:
-    target_upstream = upstream_ip or os.environ.get("OGK_UPSTREAM", "10.0.2.3")
+    target_upstream = resolve_upstream_dns(
+        upstream_ip=upstream_ip, runner=runner, state_path=state_path
+    )
+    dns_ok = set_loopback_dns(runner=runner)
+    if not dns_ok:
+        reset_system_dns(runner=runner)
+        return {
+            "dns": False,
+            "firewall": False,
+            "browser_doh_policy": False,
+        }
+    fw_ok = apply_firewall_rules(upstream_ip=target_upstream, runner=runner)
+    if not fw_ok:
+        remove_firewall_rules(runner=runner)
+    doh_ok = apply_browser_doh_policies(reg_module=reg_module)
     return {
-        "dns": set_loopback_dns(runner=runner),
-        "firewall": apply_firewall_rules(upstream_ip=target_upstream, runner=runner),
-        "browser_doh_policy": apply_browser_doh_policies(reg_module=reg_module),
+        "dns": dns_ok,
+        "firewall": fw_ok,
+        "browser_doh_policy": doh_ok,
     }
 
 

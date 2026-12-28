@@ -13,3 +13,5 @@ agent/*state.json
 agent/tray.token
 agent/dns_policy_cache.json
 agent/device_credentials.json
+agent/dns_upstream.json
+agent/server_tls.pem

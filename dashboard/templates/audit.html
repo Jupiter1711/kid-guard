@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Nhật ký thay đổi · OpenGuard Kids{% endblock %}
+{% block body %}
+  {% set base = child_base ~ "/audit" if child_base else "/children/" ~ child.id ~ "/audit" %}
+  <a class="back" href="{{ child_base or '/' }}">← {{ "Trang của em" if child_base else "Trang chính" }}</a>
+  <h1>{{ "Bố mẹ đã đổi luật gì?" if child_base else "Nhật ký thay đổi của " ~ child.name }}</h1>
+  {% if not child_base %}<p class="muted">Con xem được nhật ký này, trừ email và địa chỉ IP.</p>{% endif %}
+  {% for e in log.entries %}
+  <div class="card">
+    <b>{{ e.title }}</b> <span class="muted">· {{ e.ts | vn_time }}</span>
+    {% if e.details %}<ul>{% for line in e.details %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+    <div class="muted">
+      {% if child_base %}{{ "Bố mẹ" if e.by_parent else "Hệ thống" }}
+      {% else %}{{ e.email or "Hệ thống" }}{% if e.ip %} · IP {{ e.ip }}{% endif %}{% endif %}
+    </div>
+  </div>
+  {% else %}<p class="muted">Chưa có thay đổi nào.</p>{% endfor %}
+  {% if log.pages > 1 %}
+  <nav class="row" aria-label="Phân trang" style="margin-top: 16px">
+    <span>{% if log.number > 1 %}<a href="{{ base }}?page={{ log.number - 1 }}">← Mới hơn</a>{% endif %}</span>
+    <span class="muted">Trang {{ log.number }}/{{ log.pages }}</span>
+    <span>{% if log.number < log.pages %}<a href="{{ base }}?page={{ log.number + 1 }}">Cũ hơn →</a>{% endif %}</span>
+  </nav>
+  {% endif %}
+{% endblock %}

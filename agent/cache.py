@@ -3,8 +3,35 @@
 import json
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
+
+
+def api_event(event, server_date):
+    # Keep already queued SQLite records readable across upgrades.
+    kind = event["kind"]
+    detail = event["detail"]
+    item = {
+        "event_id": event["event_id"],
+        "type": "locked" if kind == "session_blocked" else kind,
+        "ts": event["occurred_at"],
+    }
+    # Before the first heartbeat, even D7 alerts may carry a future Windows time.
+    if server_date and datetime.fromisoformat(item["ts"]) - server_date > timedelta(minutes=5):
+        item["ts"] = server_date.isoformat()
+    if kind in {"app_start", "app_stop", "blocked_app"}:
+        item["subject"] = detail["name"]
+    elif kind in {"blocked_domain", "domain_query"}:
+        item["subject"] = detail["subject"]
+    if kind == "app_stop":
+        item["duration_sec"] = min(86400, max(0, detail["duration_sec"]))
+    if kind == "clock_changed" and "value" in detail:
+        item["value"] = min(2**31 - 1, max(-(2**31 - 1), detail["value"]))
+    if isinstance(detail.get("policy_version"), int) and not isinstance(
+        detail.get("policy_version"), bool
+    ):
+        item["policy_version"] = detail["policy_version"]
+    return item
 
 
 class Store:
@@ -40,11 +67,11 @@ class Store:
         self.insert_event(self.make_event(kind, detail))
 
     @staticmethod
-    def make_event(kind, detail):
+    def make_event(kind, detail, when=None):
         return {
             "event_id": str(uuid4()),
             "kind": kind,
-            "occurred_at": datetime.now(UTC).isoformat(),
+            "occurred_at": (when or datetime.now(UTC)).isoformat(),
             "detail": detail,
         }
 
@@ -74,19 +101,32 @@ class Store:
                 rows = db.execute("SELECT body FROM events ORDER BY rowid LIMIT 50")
             return [json.loads(row[0]) for row in rows]
 
-    def flush(self, send, *, paused=None):
+    def flush(self, send, *, paused=None, server_date=None):
         alerts_only = bool(paused and paused())
         batch = self.pending(alerts_only)
         if not batch or (not alerts_only and paused and paused()):
             return
-        response = send("/events/batch", {"events": batch})
+        response = send("/events/batch", {"events": [api_event(e, server_date) for e in batch]})
         accepted = response.get("accepted_ids")
-        if not isinstance(accepted, list):
+        rejected = response.get("rejected", [])
+        if not isinstance(accepted, list) or not isinstance(rejected, list):
             raise ValueError("Thiếu xác nhận sự kiện")
+        resolved = set(accepted)
+        for rejection in rejected:
+            if rejection["reason"] in {
+                "bad_type",
+                "bad_subject",
+                "bad_ts",
+                "bad_duration",
+                "bad_value",
+                "too_old",
+                "wiped",
+            }:
+                resolved.add(rejection["event_id"])
         with self.transaction() as db:
             db.executemany(
                 "DELETE FROM events WHERE id=?",
-                [(e["event_id"],) for e in batch if e["event_id"] in accepted],
+                [(e["event_id"],) for e in batch if e["event_id"] in resolved],
             )
 
     def submit(self, item):

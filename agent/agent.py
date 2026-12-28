@@ -1,22 +1,25 @@
 import ctypes
+import http.client
 import json
 import os
 import threading
 import time
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 
 if __package__:
     from .heartbeat import apply_commands
     from .time_policy import VIETNAM, TimePolicy
+    from .transport import connection
 else:
     from heartbeat import apply_commands
     from time_policy import VIETNAM, TimePolicy
+    from transport import connection
 
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
 POLL_SECONDS = 10
+OFFLINE_WARNING_SECONDS = 7 * 86400
 
 GREEN = "#2f6f4f"
 ORANGE = "#b26a00"
@@ -66,9 +69,15 @@ def save_state(state, path=STATE_FILE):
 
 
 def fetch_policy():
-    # SERVER comes from our own config (http/https only); replaced by the pinned TLS client in G2
-    with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:  # noqa: S310
-        return json.loads(response.read().decode("utf-8"))
+    conn = connection(SERVER)
+    try:
+        conn.request("GET", "/policy")
+        response = conn.getresponse()
+        if response.status != 200:
+            raise OSError(response.status)
+        return json.loads(response.read(1048576))
+    finally:
+        conn.close()
 
 
 def format_time(seconds):
@@ -98,6 +107,19 @@ class Controller:
         self.locked_once = bool(saved.get("locked_once"))
         self.last_tick = time.monotonic()
         self.last_save = 0.0
+        self.adapters_disabled = False
+        self.last_contact = saved.get("last_contact", time.time())
+        self.contact_tick = self.last_tick - max(0, time.time() - self.last_contact)
+
+    def connected(self):
+        self.last_contact = time.time()
+        self.contact_tick = time.monotonic()
+        self.online = True
+
+    def offline_warning(self):
+        return (
+            self.online is False and time.monotonic() - self.contact_tick >= OFFLINE_WARNING_SECONDS
+        )
 
     def poll_loop(self):
         while not self.stop.is_set():
@@ -105,8 +127,8 @@ class Controller:
                 policy = fetch_policy()
                 time_policy = TimePolicy.from_policy(policy)
                 self.latest_policy = policy, time_policy
-                self.online = True
-            except (OSError, ValueError):
+                self.connected()
+            except (OSError, ValueError, http.client.HTTPException):
                 self.online = False
             self.stop.wait(POLL_SECONDS)
 
@@ -132,6 +154,10 @@ class Controller:
             self.locked_once = False
         if commands or confirmed:
             apply_commands(self.commands, commands, confirmed)
+        if self.adapters_disabled:
+            self.title, self.color = "Card mạng bị tắt", RED
+            self.notice = "Hãy nhờ phụ huynh bật lại card mạng."
+            return not locked
         idle_limit = self.time_policy.idle_limit_seconds
         if not locked and delta < 5 and (idle_limit == 0 or idle < idle_limit):
             self.used += delta
@@ -160,6 +186,7 @@ class Controller:
     def snapshot(self):
         return {
             "commands": self.commands,
+            "last_contact": self.last_contact,
             "day": self.day,
             "used_seconds": self.used,
             "policy": self.policy,

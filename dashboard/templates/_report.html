@@ -1,0 +1,70 @@
+{% macro ranking(title, items, unit, empty) %}
+  <section class="card">
+    <h3>{{ title }}</h3>
+    {% if items %}
+    <ol class="bars">
+      {% for item in items %}
+      <li>
+        <span class="name">{{ item.name }}</span>
+        <span class="track"><span class="fill" style="display: block; width: {{ item.percent }}%"></span></span>
+        <span class="value">{{ item.value | duration if unit == "time" else item.value ~ " lần" }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}<p class="muted">{{ empty }}</p>{% endif %}
+  </section>
+{% endmacro %}
+
+{% macro body(report, base, ranges, who) %}
+  <nav class="tabs" aria-label="Khoảng thời gian">
+    {% for key, name in ranges.items() %}
+    <a href="{{ base }}?range={{ key }}"{% if key == report.range %} aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
+  </nav>
+
+  {% if report.columns %}
+  <section class="card">
+    <h3>{{ "Thời gian dùng máy mỗi ngày" if report.range == "7d" else "Thời gian dùng máy mỗi tuần" }}</h3>
+    <p class="muted">Tổng cộng {{ report.total | duration }}</p>
+    <div class="columns" role="list">
+      {% for c in report.columns %}
+      <div class="column" role="listitem" tabindex="0" aria-label="{{ c.title }}: {{ c.seconds | duration }}">
+        <div class="tip" aria-hidden="true"><b>{{ c.seconds | duration }}</b>{{ c.title }}</div>
+        <div class="plot">
+          {% if c.seconds %}<span class="cap">{{ c.seconds | short_duration }}</span>
+          <span class="bar" style="height: {{ (c.percent * 0.85) | round(1) }}%"></span>{% endif %}
+        </div>
+        <div class="tick">{{ c.label }}{% if c.sub %}<br>{{ c.sub }}{% endif %}</div>
+      </div>
+      {% endfor %}
+    </div>
+    <details>
+      <summary>Xem dạng bảng</summary>
+      <table class="data">
+        <tr><th>{{ "Ngày" if report.range == "7d" else "Tuần" }}</th><th>Thời gian</th></tr>
+        {% for c in report.columns %}<tr><td>{{ c.title }}</td><td>{{ c.seconds | duration }}</td></tr>{% endfor %}
+      </table>
+    </details>
+  </section>
+  {% endif %}
+
+  <div class="stats">
+    <div class="stat"><span class="muted">Ứng dụng bị chặn</span><b>{{ report.blocked_app_count }} lần</b></div>
+    <div class="stat"><span class="muted">Trang web bị chặn</span><b>{{ report.blocked_domain_count }} lần</b></div>
+    <div class="stat"><span class="muted">Máy tự khóa</span><b>{{ report.locked_count }} lần</b></div>
+    <div class="stat"><span class="muted">Yêu cầu của {{ who }}</span><b>{{ report.requests.values() | sum }}</b>
+      <span class="muted">{{ report.requests.get("approved", 0) }} đồng ý, {{ report.requests.get("rejected", 0) }} từ chối, {{ report.requests.get("pending", 0) }} đang chờ</span></div>
+  </div>
+
+  {{ ranking("10 ứng dụng dùng nhiều nhất", report.top_apps, "time", "Chưa có dữ liệu ứng dụng trong khoảng này.") }}
+  {{ ranking("10 trang web mở nhiều nhất", report.top_domains, "count", "Chưa có dữ liệu trang web trong khoảng này.") }}
+  {{ ranking("Ứng dụng bị chặn nhiều nhất", report.blocked_apps, "count", "Không có ứng dụng nào bị chặn.") }}
+  {{ ranking("Trang web bị chặn nhiều nhất", report.blocked_domains, "count", "Không có trang web nào bị chặn.") }}
+
+  {% if report.security %}
+  <section class="card">
+    <h3>Cảnh báo từ máy</h3>
+    <ul>{% for s in report.security %}<li>{{ s.text }} <span class="muted">· {{ s.device }} · {{ s.ts | vn_time }}</span></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+{% endmacro %}

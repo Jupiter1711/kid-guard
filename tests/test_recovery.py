@@ -47,6 +47,8 @@ def test_task_replaces_unresponsive_instance(monkeypatch):
         monkeypatch.setattr(register_tray, "tray_python", lambda: "pythonw.exe")
         register_tray.register()
     assert scheduler.NewTask.return_value.Settings.MultipleInstances == 3
+    args = scheduler.GetFolder.return_value.RegisterTaskDefinition.call_args.args
+    assert args[3:] == (r"VM\be", None, register_tray.TASK_LOGON_INTERACTIVE_TOKEN)
 
 
 def test_child_cannot_request_resume(monkeypatch):

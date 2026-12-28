@@ -41,8 +41,10 @@ def session_id(pid):
     return None
 
 
-def enforce(session, rules, still_active):
-    if not isinstance(rules, list) or not rules:
+def enforce(session, rules, still_active, running=None):
+    if not isinstance(rules, list):
+        rules = []
+    if not rules and running is None:
         return
     owner = os.environ["COMPUTERNAME"].casefold() + "\\be"
     windows = Path(os.environ["SystemRoot"])
@@ -66,8 +68,10 @@ def enforce(session, rules, still_active):
             ):
                 continue
             label = match(path, rules)
+            if not label and running is not None:
+                running.add(path.name.casefold())
             if label and still_active() and proc.is_running() and proc.exe() == str(path):
                 proc.terminate()
-                yield f"Đã chặn {label} theo quy định của phụ huynh."
+                yield path.name.casefold(), f"Đã chặn {label} theo quy định của phụ huynh."
         except (psutil.Error, OSError, ValueError):
             continue

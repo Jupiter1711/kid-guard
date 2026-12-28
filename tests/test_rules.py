@@ -1,0 +1,100 @@
+import html
+import re
+
+import pytest
+
+from server import policy_form
+from server.crud import latest_policy
+from tests.conftest import assert_private, text_of
+
+
+def rules_form(page, **changes):
+    """Đọc form đúng như trình duyệt gửi lên, rồi sửa vài trường."""
+    form = {}
+    for tag in re.findall(r"<input[^>]*>", page):
+        attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+        if "name" not in attrs or (attrs.get("type") == "checkbox" and " checked" not in tag):
+            continue
+        form.setdefault(attrs["name"], []).append(html.unescape(attrs.get("value", "")))
+    for name, value in re.findall(r'<textarea[^>]*name="(\w+)"[^>]*>(.*?)</textarea>', page, re.S):
+        form[name] = [html.unescape(value)]
+    return form | changes
+
+
+def post_rules(client, child, **changes):
+    page = client.get(f"/children/{child.id}/rules").text
+    return client.post(
+        f"/children/{child.id}/rules", data=rules_form(page, **changes), follow_redirects=False
+    )
+
+
+def test_unchanged_form_round_trips_without_new_version(client, db, child):
+    assert "không có gì thay đổi" in text_of(post_rules(client, child))
+    assert latest_policy(db, child.id).version == 1
+
+
+def test_rules_form_saves_every_part(client, db, child):
+    sha = "ab" * 32
+    r = post_rules(
+        client,
+        child,
+        quota_weekday_min="60",
+        idle_min="3",
+        day0=["16", "17"],
+        day6=[],
+        app_name=["Game.exe", "roblox", ""],
+        app_label=["Trò chơi X", "", ""],
+        app_sha256=[sha.upper(), "", ""],
+        blocked_categories=["game", "adult"],
+        blocked_domains="https://www.example.com/abc?x=1\nexample.net, Example.net",
+        allowed_domains="trường.vn",
+    )
+    assert r.status_code == 303, r.text
+    policy = latest_policy(db, child.id)
+    time, web = policy.body["time"], policy.body["web"]
+    assert policy.version == 2
+    assert (time["quota_weekday_min"], time["idle_limit_sec"]) == (60, 180)
+    assert time["warn_before_min"] == [10, 5, 1]
+    assert time["schedule"][0] == "0" * 16 + "11" + "0" * 30
+    assert time["schedule"][6] == "0" * 48
+    assert policy.body["apps"]["rules"] == [
+        {"name": "game.exe", "sha256": sha, "action": "block", "label": "Trò chơi X"},
+        {"name": "roblox.exe", "sha256": None, "action": "block", "label": "roblox.exe"},
+    ]
+    assert web["blocked_domains"] == ["example.com", "example.net"]
+    assert web["allowed_domains"] == ["xn--trng-rib8295b.vn"]
+    assert web["blocked_categories"] == ["game", "adult"]
+    assert "phiên bản 2" in text_of(client.get(r.headers["location"]))
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"quota_weekday_min": "1441"}, "Hạn mức ngày thường"),
+        ({"quota_weekend_min": "-5"}, "Hạn mức cuối tuần"),
+        ({"app_name": ["C:\\game.exe"]}, "Tên ứng dụng không hợp lệ"),
+        ({"app_name": ["game.exe"], "app_sha256": ["abc"]}, "SHA-256"),
+        ({"blocked_domains": "khong hop le!"}, "Tên miền không hợp lệ"),
+        ({"blocked_domains": "a.com", "allowed_domains": "a.com"}, "Vừa chặn vừa cho phép"),
+    ],
+)
+def test_invalid_rules_are_refused_and_input_is_kept(client, db, child, changes, message):
+    r = post_rules(client, child, **changes)
+    assert r.status_code == 422
+    page = html.unescape(r.text)
+    assert message in page
+    for value in changes.values():
+        assert (value if isinstance(value, str) else value[0]) in page
+    assert latest_policy(db, child.id).version == 1
+
+
+def test_rules_page_is_private(client, db, child):
+    url = f"/children/{child.id}/rules"
+    assert_private(client, reads=[url], writes=[url])
+    assert latest_policy(db, child.id).version == 1
+
+
+def test_day_ranges():
+    assert policy_form.day_ranges("0" * 48) == "khóa cả ngày"
+    assert policy_form.day_ranges("1" * 48) == "00:00–24:00"
+    assert policy_form.day_ranges("0" * 15 + "11" + "0" * 30 + "1") == "07:30–08:30, 23:30–24:00"

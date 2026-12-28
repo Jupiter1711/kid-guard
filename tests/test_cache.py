@@ -45,14 +45,17 @@ def test_local_summary_survives_ack_and_does_not_cross_days(tmp_path):
 def test_pause_filters_before_batch_and_resumes_without_loss(tmp_path, count):
     path = tmp_path / "queue.db"
     store = Store(path)
-    for i in range(count):
-        store.event("session_blocked", {"n": i})
+    ids = []
+    for _ in range(count):
+        event = store.make_event("session_blocked", {})
+        ids.append(event["event_id"])
+        store.insert_event(event)
     before = store.pending()
     store.event("tray_failure", {})
     store = Store(path)
 
     def alert_only(_, body):
-        assert [e["kind"] for e in body["events"]] == ["tray_failure"]
+        assert [e["type"] for e in body["events"]] == ["tray_failure"]
         return {"accepted_ids": [body["events"][0]["event_id"], before[0]["event_id"]]}
 
     store.flush(alert_only, paused=lambda: True)
@@ -65,10 +68,26 @@ def test_pause_filters_before_batch_and_resumes_without_loss(tmp_path, count):
     remaining = []
 
     def accept(_, body):
-        remaining.extend(e["detail"]["n"] for e in body["events"])
+        remaining.extend(e["event_id"] for e in body["events"])
         return {"accepted_ids": [e["event_id"] for e in body["events"]]}
 
     for _ in range(2):
         store.flush(accept)
-    assert remaining == list(range(6, count))
+    assert remaining == ids[6:]
     assert not store.pending()
+
+
+def test_permanent_rejections_do_not_starve_next_batch(tmp_path):
+    store = Store(tmp_path / "queue.db")
+    for _ in range(50):
+        store.event("session_blocked", {})
+    store.event("app_start", {"name": "editor.exe"})
+
+    def reject(_, body):
+        return {
+            "accepted_ids": [],
+            "rejected": [{"event_id": e["event_id"], "reason": "too_old"} for e in body["events"]],
+        }
+
+    store.flush(reject)
+    assert [e["kind"] for e in store.pending()] == ["app_start"]

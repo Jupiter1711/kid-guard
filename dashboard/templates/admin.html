@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
+{% block title %}Quản trị tài khoản · OpenGuard Kids{% endblock %}
+{% block body %}
+  <a class="back" href="/">← Trang chính</a>
+  <h1>Quản trị tài khoản</h1>
+  <p class="muted">Admin chỉ quản lý tài khoản, không xem được tên, báo cáo, yêu cầu hay luật của trẻ nhà khác.</p>
+  {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
+
+  <h2>Tài khoản phụ huynh ({{ accounts | length }})</h2>
+  {% for a in accounts %}
+  {% set locked = a.locked_until and a.locked_until > now %}
+  <div class="card">
+    <b style="overflow-wrap: anywhere">{{ a.email }}</b>
+    {% if a.role == "admin" %}<span class="muted">· admin</span>{% endif %}
+    <div class="muted">Tạo ngày {{ a.created_at | vn_date }} · {{ a.children }} con · {{ a.devices }} máy</div>
+    {% if locked %}
+    <form method="post" action="/admin/accounts/{{ a.id }}/unlock" class="row">
+      {{ csrf() }}
+      <span>Đang bị khóa đăng nhập đến {{ a.locked_until | vn_time }}</span>
+      <button type="submit" class="small quiet">Mở khóa đăng nhập</button>
+    </form>
+    {% else %}
+    <div>Đăng nhập bình thường</div>
+    {% endif %}
+    {% if a.two_factor and a.id != my_id %}
+    <details>
+      <summary>Đang bật đăng nhập hai bước. Người này mất điện thoại?</summary>
+      <p>Hãy chắc chắn đúng là chủ tài khoản nhờ bạn. Tắt rồi thì chỉ cần mật khẩu là đăng nhập được.</p>
+      <form method="post" action="/admin/accounts/{{ a.id }}/reset-two-factor">
+        {{ csrf() }}
+        <button type="submit" class="small danger quiet">Tắt đăng nhập hai bước</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if a.id == my_id %}
+    <p class="muted">Đây là tài khoản của bạn nên không xóa được ở đây.</p>
+    {% else %}
+    <details>
+      <summary>Xóa tài khoản</summary>
+      <p>Xóa ngay tài khoản, hồ sơ các con, luật, báo cáo và yêu cầu của gia đình này trên server. Không khôi phục được.</p>
+      <p class="muted">Máy của con ngừng kết nối nhưng vẫn giữ luật cũ, đến khi được ghép lại hoặc gỡ ứng dụng.</p>
+      <form method="post" action="/admin/accounts/{{ a.id }}/delete">
+        {{ csrf() }}
+        <label for="confirm-{{ a.id }}">Gõ lại email “{{ a.email }}” để xác nhận</label>
+        <input id="confirm-{{ a.id }}" name="confirm_email" type="email" maxlength="254" autocomplete="off" required>
+        <button type="submit" class="danger">Xóa tài khoản</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+  {% endfor %}
+{% endblock %}
