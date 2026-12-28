@@ -38,7 +38,7 @@ Mọi phép đo đều sử dụng bộ đếm phần cứng đơn điệu độ
 
 ### Nhận xét Phép đo 1
 1. **Rất nhẹ khi chạy nền:** Lúc rảnh, Agent gần như không tiêu thụ CPU (`p50 = p95 = 0.00%`, trung bình chỉ `0.17%` toàn máy) và chỉ chiếm **`34.34 MB` RAM** (nhỏ hơn khoảng 5 lần so với một tab trình duyệt Chrome/Edge thông thường).
-2. **Không rò rỉ bộ nhớ (Zero Memory Leak):** Sau khi xử lý dồn dập hơn **19.000 gói DNS đa luồng** ở cường độ `3.790 QPS`, RAM `RSS` chỉ dao động từ `34.34 MB` lên `34.59 MB` (`+0.25 MB`), chứng tỏ các luồng worker và bộ đệm vòng sự kiện (`MAX_BLOCK_EVENTS = 200`) được thu hồi gọn gàng.
+2. **Không rò rỉ bộ nhớ (Zero Memory Leak):** Sau khi xử lý dồn dập hơn **19.000 gói DNS đa luồng** ở cường độ `3.790 QPS`, RAM `RSS` chỉ dao động từ `34.34 MB` lên `34.59 MB` (`+0.25 MB`), chứng tỏ các luồng worker và bộ đệm vòng sự kiện (`MAX_BLOCK_EVENTS = 100`) được thu hồi gọn gàng.
 
 ---
 

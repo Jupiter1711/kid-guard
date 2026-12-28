@@ -320,13 +320,18 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
     controller.app_notice = (0, "")
 
     def on_dns_block(event):
+        # DNS lọc cho cả máy, nhưng chỉ ghi nhận khi trẻ đang dùng và máy đã ghép (như monitor_apps)
+        if not active_child():
+            return
         controller.app_notice = (time.monotonic() + 6, str(event["message_vi"]))
-        if not controller.paused.is_set():
-            detail = {"subject": event["domain"], "reason": event["reason"]}
-            if isinstance(event.get("policy_version"), int):
-                detail["policy_version"] = event["policy_version"]
-            with writes.activity_lock:
-                writes.blocks.append((controller.day, f"Web: {event['domain']}"))
+        if controller.paused.is_set():
+            return
+        detail = {"subject": event["domain"], "reason": event["reason"]}
+        if isinstance(event.get("policy_version"), int):
+            detail["policy_version"] = event["policy_version"]
+        with writes.activity_lock:
+            writes.blocks.append((controller.day, f"Web: {event['domain']}"))
+            if device and device.cached and not device.tokens.get("revoked"):
                 writes.event("blocked_domain", detail)
 
     dns_started = False

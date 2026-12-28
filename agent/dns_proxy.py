@@ -796,7 +796,8 @@ def bind_dns_sockets(port: int | None = None) -> list[socket.socket]:
 def serve_udp_socket(sock: socket.socket, stop_event: threading.Event | None = None) -> None:
     while stop_event is None or not stop_event.is_set():
         try:
-            query, client = sock.recvfrom(4096)
+            # Gói lớn hơn bộ đệm gây OSError 10040 trên Windows và làm chết luồng DNS
+            query, client = sock.recvfrom(65535)
         except (TimeoutError, ConnectionResetError):
             continue
         except OSError:

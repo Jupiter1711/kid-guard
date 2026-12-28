@@ -60,18 +60,18 @@ flowchart TB
 Trong quá trình kiểm thử thực tế Sprint 1 trên máy ảo `OGK-Win11`, khi script đời đầu chỉ gán DNS IPv4 về `127.0.0.1` và chỉ mở socket `AF_INET`, ảnh chụp Wireshark đã phơi bày một đường vòng ngầm rất điển hình của Windows 11 hiện đại:
 - Dịch vụ `Dnscache` của Windows 11 áp dụng thuật toán *Happy Eyeballs / Multi-homed DNS*: thấy giao diện IPv6 NAT có sẵn máy chủ DNS `fd17:625c:f037:2::3`, Windows gửi song song truy vấn DNS qua nhánh IPv6 và nhận được IP thật của trang bị chặn mà không hề đi qua `127.0.0.1:53`!
 - **Cách khắc phục triệt để trong mã nguồn hiện tại**:
-  1. Trong [`agent/dns_proxy.py`](../agent/dns_proxy.py#L646-L666): Hàm `bind_dns_sockets()` mở đồng thời cả socket `AF_INET` (`127.0.0.1:53`) và `AF_INET6` (`[::1]:53` với cờ `IPV6_V6ONLY=1`).
-  2. Trong [`agent/dns_guard.py`](../agent/dns_guard.py#L96-L135): Đặt DNS tĩnh cho cả họ `ipv4` (`127.0.0.1`) lẫn `ipv6` (`::1`), kết hợp tính toán tập dải CIDR bù trừ `compute_blocked_dns_remote_ips(upstream_ip)` để khóa Firewall cổng `53` đối với mọi máy chủ DNS bên ngoài.
+  1. Trong [`agent/dns_proxy.py`](../agent/dns_proxy.py): Hàm `bind_dns_sockets()` mở đồng thời cả socket `AF_INET` (`127.0.0.1:53`) và `AF_INET6` (`[::1]:53` với cờ `IPV6_V6ONLY=1`).
+  2. Trong [`agent/dns_guard.py`](../agent/dns_guard.py): Đặt DNS tĩnh cho cả họ `ipv4` (`127.0.0.1`) lẫn `ipv6` (`::1`), kết hợp tính toán tập dải CIDR bù trừ `compute_blocked_dns_remote_ips(upstream_ip)` để khóa Firewall cổng `53` đối với mọi máy chủ DNS bên ngoài.
 
 ### 3.2. Phối hợp ba lớp chặn DoH (`KT2`) và chặn bản ghi `HTTPS RR (QTYPE=65)`
 Trình duyệt Chromium/Firefox hiện đại không chỉ dùng DoH cấu hình sẵn mà còn hỗ trợ nâng cấp tự động thông qua bản ghi DNS **`HTTPS` (`SVCB/HTTPS`, `QTYPE = 65`, RFC 9460)** — bản ghi này có thể đính kèm gợi ý `alpn="h3"` và địa chỉ IP thẳng trong phần dữ liệu DNS, giúp trình duyệt lách qua bản ghi `CNAME` của SafeSearch.
-- Trong [`agent/dns_proxy.py`](../agent/dns_proxy.py#L522-L558): Đối với cả tên miền bị chặn lẫn tên miền nằm trong bảng `SAFESEARCH_TARGETS` (`www.google.com`, `www.youtube.com`, `www.bing.com`...), mọi truy vấn `QTYPE = 65` đều bị cắt ngắn thành phản hồi hợp lệ rỗng (`NOERROR, ANCOUNT = 0` — *NODATA*), buộc trình duyệt phải quay về bản ghi `A` / `CNAME` đã kiểm soát.
+- Trong [`agent/dns_proxy.py`](../agent/dns_proxy.py): Đối với cả tên miền bị chặn lẫn tên miền nằm trong bảng `SAFESEARCH_TARGETS` (`www.google.com`, `www.youtube.com`, `www.bing.com`...), mọi truy vấn `QTYPE = 65` đều bị cắt ngắn thành phản hồi hợp lệ rỗng (`NOERROR, ANCOUNT = 0` — *NODATA*), buộc trình duyệt phải quay về bản ghi `A` / `CNAME` đã kiểm soát.
 
 ### 3.3. Chống tắt tiến trình mà vẫn tôn trọng tuyệt đối Nguyên tắc NT1 (`KT6`)
 Khác với các phần mềm giám sát thương mại cố tình ẩn tiến trình hoặc dùng kỹ thuật *process hollowing / driver hook* để không thể tắt khay hệ thống, OpenGuard Kids tách bạch rõ ràng hai mặt phẳng đặc quyền:
 - **Mặt phẳng thực thi luật (`Session 0 — LocalSystem`)**: Chạy `service.py` + `DNSProxyRuntime` + `monitor_apps`. Tài khoản chuẩn `be` hoàn toàn không có quyền dừng hay can thiệp.
 - **Mặt phẳng minh bạch giao tiếp (`Session Console — User 'be'`)**: Chạy `tray.py`. Nếu trẻ cố tình dùng `taskkill /F /IM pythonw.exe` để tắt biểu tượng đồng hồ trên khay:
-  1. `TrayWatch` trong [`agent/service.py`](../agent/service.py#L254-L276) tự gọi Task Scheduler khởi động lại khay để khôi phục sự minh bạch.
+  1. `TrayWatch` trong [`agent/service.py`](../agent/service.py) tự gọi Task Scheduler khởi động lại khay để khôi phục sự minh bạch.
   2. Nếu trẻ viết vòng lặp tắt khay liên tục (≥ 3 lần lỗi trong 120 giây), hệ thống kích hoạt cờ `controller.paused`: **không cho trẻ dùng thủ thuật tắt khay để thoát luật chặn** (mọi luật khóa giờ, chặn app SHA-256 và chặn DNS vẫn thực thi 100%), đồng thời **ngừng ngay việc ghi nhật ký hoạt động** để không bao giờ vi phạm cam kết NT1 (*"không ghi nhận lén khi không có biểu tượng khay"*), và gửi cảnh báo sự cố khay về cho phụ huynh.
 
 ---

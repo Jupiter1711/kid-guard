@@ -152,7 +152,7 @@ def test_service_run_embeds_dns_runtime_applies_signed_envelope_and_records_bloc
     dev = service.Device(store)
     monkeypatch.setattr(dev, "run", lambda _controller: None)
     controller = service.Controller({"day": "2026-12-28", "policy": v3_policy})
-    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "active_child", lambda: (1, 0))
     monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
 
     runtime = dns_service.DNSProxyRuntime(
@@ -234,7 +234,7 @@ def test_paused_tray_suppresses_dns_activity_logging_while_keeping_blocking(
             "policy": {"version": 2, "quota_minutes": 90, "blocked_domains": ["paused.example"]},
         }
     )
-    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "active_child", lambda: (1, 0))
     monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
     monkeypatch.setattr(controller, "poll_loop", lambda: None)
 
@@ -268,7 +268,7 @@ def test_paused_tray_suppresses_dns_activity_logging_while_keeping_blocking(
         dns_runtime=runtime,
     )
 
-    assert store.summary("2026-12-28") == {}
+    assert store.summary(controller.day) == {}
     assert store.pending() == []
 
 
@@ -800,5 +800,97 @@ def test_external_sync_mode_runs_dns_watchdog_in_background_thread(
         assert called.wait(timeout=2.0), "ensure_loopback_dns() không chạy ở sync_mode='external'"
         assert caller_threads[0] == "ogk-dns-watchdog"
         assert caller_threads[0] != threading.current_thread().name
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize(
+    ("session", "device_state", "shown", "sent"),
+    [
+        (None, "paired", False, False),
+        ((1, 0), "unpaired", True, False),
+        ((1, 0), "revoked", True, False),
+        ((1, 0), "paired", True, True),
+    ],
+    ids=["no-child-session", "unpaired", "revoked", "paired-child"],
+)
+def test_blocked_domain_is_recorded_only_for_the_paired_child(
+    session, device_state, shown, sent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Trang phụ huynh mở hoặc bị chặn trước khi ghép máy không được vào báo cáo của trẻ."""
+    priv = Ed25519PrivateKey.generate()
+    pub_pem = (
+        priv.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
+    )
+    key_file = tmp_path / "server_pub.pem"
+    key_file.write_text(pub_pem, encoding="utf-8")
+    monkeypatch.setattr(service.device_mod, "KEY", key_file)
+
+    policy = {"child_id": 1, "version": 1, "quota_minutes": 90, "blocked_domains": []}
+    store = service.Store(tmp_path / "agent.db")
+    dev = None
+    if device_state != "unpaired":
+        tokens = {
+            "child_id": 1,
+            "device_id": "dev-01",
+            "access_token": "tok-a",
+            "refresh_token": "tok-r",
+            "revoked": device_state == "revoked",
+        }
+        store.put("device", tokens)
+        store.put("server", "http://127.0.0.1:8000")
+        store.put("signed", _sign_policy(priv, policy))
+        dev = service.Device(store)
+        assert dev.cached
+        monkeypatch.setattr(dev, "run", lambda _controller: None)
+
+    controller = service.Controller({"day": "2026-12-28", "policy": policy})
+    monkeypatch.setattr(service, "active_child", lambda: session)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    monkeypatch.setattr(controller, "poll_loop", lambda: None)
+
+    def on_wait(_delay):
+        assert dns_proxy.record_block_notification("www.blocked.example", "blocked_domains")
+        controller.stop.set()
+
+    monkeypatch.setattr(controller.stop, "wait", on_wait)
+    service.run(
+        controller,
+        store,
+        Mock(pulse=0),
+        dev,
+        saved_time="2026-12-28T10:00:00+07:00",
+        dns_runtime=Mock(
+            cache_path=tmp_path / "cache.json",
+            apply_signed_envelope=Mock(return_value=("accept", True)),
+        ),
+    )
+
+    assert bool(controller.app_notice[1]) is shown
+    assert store.summary(controller.day) == ({"Web: blocked.example": 1} if shown else {})
+    assert [e["detail"]["subject"] for e in store.pending()] == (
+        ["blocked.example"] if sent else []
+    )
+
+
+def test_oversized_udp_packet_does_not_stop_dns(tmp_path: Path):
+    """Một gói UDP lớn (trẻ gửi được từ tài khoản thường) không được làm chết luồng DNS."""
+    runtime = dns_service.DNSProxyRuntime(
+        dns_port=0,
+        sinkhole_ip="127.0.0.1",
+        block_page_port=0,
+        cache_path=tmp_path / "cache.json",
+        sync_mode="external",
+    )
+    runtime.start()
+    try:
+        for sock in runtime.sockets:
+            address = sock.getsockname()[:2]
+            with socket.socket(sock.family, socket.SOCK_DGRAM) as client:
+                client.settimeout(2)
+                client.sendto(b"x" * 5000, address)
+                client.sendto(_build_dns_query("use-application-dns.net"), address)
+                reply, _ = client.recvfrom(4096)
+                assert struct.unpack("!H", reply[:2])[0] == 0x4142
     finally:
         runtime.stop()
