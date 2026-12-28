@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from server import crypto, events, heartbeat
 from server.clock import day_start_utc, vn_day
-from server.models import AuditLog, Child, ChildRequest, Device, utcnow
+from server.models import AuditLog, Child, ChildRequest, Device, EventReceipt, utcnow
 from server.realtime import hub
 
 SYNC_MAX = 20
@@ -15,6 +15,7 @@ PAGE_SIZE = 50
 TEXT_MAX = 300
 
 EXPIRED_MESSAGE = "Hôm nay bố mẹ chưa kịp trả lời. Nếu vẫn cần thêm giờ, em gửi lại nhé."
+WIPED_MESSAGE = "Bố mẹ đã xóa dữ liệu cũ. Nếu vẫn cần, em gửi lại nhé."
 REJECT_MESSAGE = "Lần này bố mẹ chưa đồng ý. Em hỏi trực tiếp bố mẹ nhé."
 UNBLOCK_MESSAGE = "Bố mẹ đã xem lại và đồng ý với em."
 
@@ -97,6 +98,9 @@ def sync(db: Session, device: Device, items: list[dict]) -> list[dict]:
                 ChildRequest.device_id == device.id, ChildRequest.client_id == client_id
             )
         )
+        if row is None and db.get(EventReceipt, (device.id, client_id)):
+            responses.append({"id": client_id, "state": "rejected", "message": WIPED_MESSAGE})
+            continue
         if row is None:
             row = ChildRequest(
                 device_id=device.id,

@@ -1,4 +1,4 @@
-"""Trang phụ huynh thao tác: cấu hình luật, duyệt yêu cầu, lệnh khẩn."""
+"""Trang phụ huynh thao tác: cấu hình luật, duyệt yêu cầu, lệnh khẩn, xóa dữ liệu."""
 
 from typing import Annotated, Literal
 
@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData
 
-from server import child_requests, heartbeat, policy_form
+from server import child_requests, heartbeat, policy_form, privacy
 from server.crud import get_device_of_parent, latest_policy, save_policy
 from server.pages import DB, OwnChild, Reader, Writer, client_ip, templates
 from server.seed import default_policy
@@ -128,3 +128,21 @@ def quick_command(
     value = QUICK_COMMANDS[type]
     heartbeat.enqueue_command(db, device, type, value, session.parent_id, client_ip(request))
     return RedirectResponse(f"/?notice={type}", status_code=303)
+
+
+# ---------- Xóa dữ liệu ----------
+
+
+@router.post("/children/{child_id}/wipe")
+def wipe_data(
+    request: Request,
+    db: DB,
+    session: Writer,
+    child: OwnChild,
+    confirm_name: Annotated[str, Form(max_length=50)] = "",
+):
+    target = f"/children/{child.id}/report"
+    if confirm_name.strip().casefold() != child.name.strip().casefold():
+        return RedirectResponse(f"{target}?notice=wrong_name#xoa-du-lieu", status_code=303)
+    privacy.wipe_child(db, child, session.parent_id, client_ip(request))
+    return RedirectResponse(f"{target}?notice=wiped", status_code=303)

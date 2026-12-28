@@ -253,7 +253,7 @@ Trả `200`:
 
 - `server_time`: agent dùng để chống chỉnh đồng hồ (D3, Minh làm ở Sprint 2).
 - `policy_version` khác bản agent đang có → agent gọi `GET /api/v1/policy`.
-- `commands[].type` ∈ `lock_now | unlock | add_minutes`. Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
+- `commands[].type` ∈ `lock_now | unlock | add_minutes | wipe_data` (`wipe_data`: xem 4b). Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
 - Agent có thể nhận lại một lệnh đã làm (nếu heartbeat chứa ack bị mất), nên agent phải **nhớ `id` đã làm** để không cộng giờ hai lần.
 - Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua).
 - Không có policy nào cho trẻ thì `policy_version` = 0.
@@ -357,9 +357,11 @@ Trả `200`:
 Mỗi phần tử của `rejected` có dạng `{"event_id": "...", "reason": "bad_ts"}`.
 
 - **Chống trùng:** cặp (`device_id`, `event_id`) đã nhận thì server bỏ qua, nhưng **vẫn trả id trong `accepted_ids`**. Nhờ vậy khi phản hồi bị mất, agent gửi lại cũng không đếm hai lần. `event_id` lưu ở bảng riêng `event_receipts`, không nằm trong 7 trường.
-- **Một sự kiện sai không làm hỏng cả lô.** `reason` ∈ `bad_type | bad_subject | bad_ts | bad_duration | bad_value | too_old`. `bad_ts`: sai định dạng, thiếu múi giờ hoặc ở tương lai quá 5 phút. `too_old`: quá 90 ngày.
+- **Một sự kiện sai không làm hỏng cả lô.** `reason` ∈ `bad_type | bad_subject | bad_ts | bad_duration | bad_value | too_old | wiped`. `bad_ts`: sai định dạng, thiếu múi giờ hoặc ở tương lai quá 5 phút. `too_old`: quá 90 ngày. `wiped`: xảy ra trước lúc phụ huynh bấm xóa dữ liệu.
 - Agent xóa khỏi hàng đợi **cả** id trong `accepted_ids` **lẫn** `rejected`. Id không có trong cả hai thì giữ lại để gửi sau.
 - Lỗi cả lô (agent giữ nguyên hàng đợi): `401` (như mục 3), `422 invalid_request` (quá 100 sự kiện, hoặc `event_id` thiếu / không phải UUID), `429 rate_limited` (quá 120 lần / 10 phút / thiết bị).
+- Server xóa mọi dữ liệu hoạt động sau 90 ngày, tác vụ chạy lúc khởi động và mỗi 6 giờ.
+- **Nút "Xóa toàn bộ dữ liệu của con tôi"**: server xóa sự kiện, log an ninh, thời gian dùng, trạng thái máy và yêu cầu của trẻ, rồi gửi lệnh `wipe_data` tới mọi máy của trẻ. Agent xóa hàng đợi sự kiện, yêu cầu và thống kê cục bộ rồi mới ack. Luật, bộ đếm quota hôm nay và `id` lệnh đã làm thì giữ.
 - Tổng thời gian mỗi ngày trên báo cáo lấy từ `used_sec_today` của heartbeat, không cộng từ `app_stop`.
 
 ---
@@ -409,7 +411,7 @@ Trả `200`, mỗi yêu cầu trong lô có đúng một phản hồi:
 - `state` ∈ `pending | approved | rejected`. `message` ≤ 300 ký tự, đang chờ thì là chuỗi rỗng.
 - Lần đầu thấy một `id`, server tạo yêu cầu và ghi sự kiện `unlock_request` (`subject` lấy từ yêu cầu). Gửi lại cùng `id` thì chỉ trả trạng thái, **không** sửa nội dung cũ.
 - **Hết ngày:** `extra_time` chưa được trả lời khi sang ngày mới (giờ VN) thì server chuyển thành `rejected`, kèm lời nhắn mời em gửi lại. Nhờ vậy yêu cầu nào cũng có phản hồi và hàng đợi 20 chỗ không bị kẹt.
-- `reason` và `message` là chữ tự do nên mã hóa AES-GCM khi lưu (F5) và phải có trong PRIVACY.md.
+- `reason` và `message` là chữ tự do nên mã hóa AES-GCM khi lưu (F5), xóa sau 90 ngày và phải có trong PRIVACY.md.
 - Lỗi: `401` (như mục 3), `422 invalid_request`, `429 rate_limited` (quá 120 lần / 10 phút / thiết bị).
 
 ### `GET /api/v1/child-requests?state=pending` — phụ huynh xem (cần đăng nhập)
@@ -477,7 +479,7 @@ Server chỉ gửi một loại tin, **cùng dạng với phản hồi heartbeat
 
 - Token chỉ kiểm lúc bắt tay, nên access token hết hạn hay được đổi thì kết nối đang mở vẫn dùng tiếp. Phụ huynh gỡ thiết bị thì server đóng ngay bằng `4401 revoked`.
 - Danh sách kết nối giữ trong bộ nhớ → server chạy **1 tiến trình** (`--workers 1`), giống rate limit hiện nay.
-- Agent cần thêm một thư viện WebSocket (server dùng `websockets`).
+- Agent cần thêm một thư viện WebSocket (server dùng `websockets`). Kết nối này cũng phải ghim chứng chỉ như HTTPS.
 - **Đo cho M4:** `acked_at - created_at` của từng lệnh, tối thiểu 30 mẫu, trên máy ảo có agent thật.
 
 ---
@@ -492,6 +494,15 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 - Mã dùng **1 lần, hạn 60 giây**. Server đổi mã lấy cookie `ogk_child` (`HttpOnly`, `SameSite=Lax`, chỉ cho `/child`, hạn 30 phút) và chuyển hướng ngay.
 - Vai trò `child-view` chỉ đọc: `/child` (cùng số liệu với báo cáo của phụ huynh) và `/child/audit` (nhật ký đổi luật, ẩn email và IP).
 - Lỗi: `401` (như mục 3), `429 rate_limited` (quá 20 lần / 10 phút / thiết bị).
+
+---
+
+## 4f. TLS và ghim chứng chỉ (F5)
+
+- `python -m server.tls init [IP hoặc tên máy...]` tạo chứng chỉ tự ký, có sẵn `localhost`, `127.0.0.1`, `10.0.2.2`. Khóa bí mật nằm trong `server/data/` (không commit).
+- Lệnh đó xuất chứng chỉ công khai ra `agent/server_tls.pem`. Chỉ máy chạy server demo mới commit tệp này, giống `server_pub.pem`.
+- Agent ghim bằng `ssl.create_default_context(cafile="server_tls.pem")`, dùng cho cả HTTPS và WebSocket. Chứng chỉ khác hoặc sai địa chỉ thì Python từ chối kết nối, agent giữ luật cũ.
+- Server chỉ nhận TLS 1.2 trở lên.
 
 ---
 
@@ -515,6 +526,7 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 
 1. **Ghi ứng dụng được phép đã mở?** README của agent chọn không lưu, nhưng đề bắt buộc có top 10 ứng dụng. Đề xuất: ghi `app_start` / `app_stop` như bảng 4b, đồng thời sửa màn hình "Ứng dụng này ghi nhận gì về em" và PRIVACY.md cho khớp.
 2. **Tray hỏng thì có dừng heartbeat không?** Hiện D7 dừng cả heartbeat, nên `lock_now`, `unlock`, `add_minutes` không tới được máy, mà tray chạy bằng quyền của trẻ nên trẻ tự tắt được. Đề xuất: chỉ dừng gửi sự kiện hoạt động; heartbeat và WebSocket vẫn chạy, `used_sec_today` gửi số đang có.
+3. **Lệnh `wipe_data`** (mục 4b): server đã gửi, agent hiện bỏ qua vì chưa biết loại này. Minh thêm vào `apply_commands`.
 
 ---
 
@@ -550,3 +562,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 28/12 — yêu cầu của trẻ (4c) chạy thật (Thắng).
 - 28/12 — WebSocket lệnh khẩn (4d) chạy thật (Thắng).
 - 28/12 — trang cho trẻ xem (4e) chạy thật (Thắng).
+- 28/12 — TLS (4f), xóa dữ liệu quá 90 ngày, lệnh `wipe_data` (Thắng).

@@ -42,6 +42,17 @@ Server chỉ chạy **1 tiến trình** (không thêm `--workers`), vì danh sá
 - Luật dạng JSON: http://127.0.0.1:8000/policy
 - Từ trong máy ảo VirtualBox (mạng NAT): http://10.0.2.2:8000/policy
 
+## Chạy server với TLS
+
+```
+python -m server.tls init
+python -m uvicorn server.main:app --host 127.0.0.1 --port 8443 --ssl-keyfile server\data\tls_key.pem --ssl-certfile server\data\tls_cert.pem
+```
+
+Mở https://127.0.0.1:8443. Trình duyệt sẽ cảnh báo vì đây là chứng chỉ tự ký cho phòng lab. Muốn mở từ điện thoại cùng mạng thì thêm IP của laptop khi tạo chứng chỉ (`python -m server.tls init 192.168.1.10`) và chạy với `--host 0.0.0.0`.
+
+Lệnh `init` xuất `agent\server_tls.pem` để agent ghim. Agent hiện chưa ghim chứng chỉ, nên khi chạy chung với agent thì vẫn dùng lệnh HTTP ở trên.
+
 ## Thử đăng nhập và ghép đôi thiết bị
 
 1. Mở http://127.0.0.1:8000, đăng nhập `demo@openguard.test` / `demo-phuhuynh-2026` (hoặc tự đăng ký tài khoản mới).

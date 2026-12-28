@@ -8,13 +8,14 @@ import re
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from server.clock import to_naive_utc
 from server.crud import latest_policy
 from server.models import (
+    AuditLog,
     Device,
     DeviceSecurityLog,
     Event,
@@ -33,6 +34,8 @@ APP_TYPES = {"app_start", "app_stop", "blocked_app"}
 DOMAIN_TYPES = {"domain_query", "blocked_domain"}
 PLAIN_TYPES = {"quota_warning", "locked"}
 SECURITY_TYPES = {"clock_changed", "tray_failure", "uninstalled"}
+
+WIPE_ACTION = "data.wipe"
 
 MULTI_PART_SUFFIXES = frozenset(
     "com.vn net.vn org.vn edu.vn gov.vn int.vn ac.vn pro.vn info.vn health.vn name.vn biz.vn "
@@ -123,6 +126,14 @@ def _policy_version(raw: object) -> int | None:
     return raw if type(raw) is int and 0 < raw <= INT_MAX else None
 
 
+def last_wipe(db: Session, child_id: int) -> datetime | None:
+    return db.scalar(
+        select(func.max(AuditLog.ts)).where(
+            AuditLog.child_id == child_id, AuditLog.action == WIPE_ACTION
+        )
+    )
+
+
 def claim(db: Session, device_id: str, event_id: str, now: datetime) -> bool:
     """Ghi nhận id nếu chưa có. Trả False khi máy này đã gửi id đó rồi."""
     result = db.execute(
@@ -136,6 +147,7 @@ def claim(db: Session, device_id: str, event_id: str, now: datetime) -> bool:
 def ingest(db: Session, device: Device, events: list[dict]) -> dict:
     """events đã được route kiểm: tối đa BATCH_MAX phần tử, event_id là UUID hợp lệ."""
     now = utcnow()
+    wiped_at = last_wipe(db, device.child_id)
     versions = {_policy_version(e.get("policy_version")) for e in events} - {None}
     policy_ids = dict(
         db.execute(
@@ -168,6 +180,8 @@ def ingest(db: Session, device: Device, events: list[dict]) -> dict:
                 )
             else:
                 raise Rejected("bad_type")
+            if wiped_at is not None and ts <= wiped_at:
+                raise Rejected("wiped")
         except Rejected as e:
             rejected.append({"event_id": raw_id, "reason": str(e)})
             continue

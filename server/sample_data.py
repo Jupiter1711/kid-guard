@@ -2,8 +2,8 @@
 
     python -m server.sample_data
 
-Thêm một máy ảo "PC mẫu" cho trẻ đầu tiên của tài khoản demo. Số liệu là giả và cố định,
-không lấy từ ai.
+Thêm một máy ảo "PC mẫu" cho trẻ đầu tiên của tài khoản demo. Muốn bỏ thì bấm "Xóa toàn bộ dữ
+liệu" ở trang báo cáo rồi gỡ máy. Số liệu là giả và cố định, không lấy từ ai.
 """
 
 import sys
