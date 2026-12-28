@@ -21,6 +21,7 @@ from server.models import (
 )
 from server.policy_form import DAYS
 
+EYE_REST_SEC = 20 * 60  # quy tắc 20-20-20: cứ 20 phút thì nghỉ mắt một lần
 RANGES = {"today": "Hôm nay", "7d": "7 ngày qua", "8w": "8 tuần qua"}
 WEEKS = 8
 TOP = 10
@@ -66,6 +67,7 @@ def today_summary(db: Session, child_id: int, today: date | None = None) -> dict
         "quota": quota * 60,
         "bonus": bonus * 60,
         "left": max(0, total - used),
+        "eye_rests": used // EYE_REST_SEC,
         "percent": min(100, round(used * 100 / total)) if total else 100,
     }
 
