@@ -129,3 +129,9 @@ Nếu SQLite vẫn bận sau 4 lần thử, chạy lại lệnh khi cơ sở d�
 Với HTTPS, lấy đúng **chứng chỉ máy chủ** dạng PEM (một chứng chỉ lá, không kèm khóa riêng) qua kênh quản trị tin cậy. Đối chiếu SHA-256 với người vận hành server bằng `openssl x509 -in server_tls.pem -noout -fingerprint -sha256`. Chép vào thư mục cài Agent cạnh `device.py` trước khi ghép. Windows phải tin cậy CA và hostname phải khớp. File này độc lập với `server_pub.pem` dùng xác minh luật.
 
 Khi đổi chứng chỉ, Agent từ chối kết nối trước khi gửi mã ghép, token hoặc dữ liệu. Agent vẫn áp dụng luật đã lưu. Quản trị viên xác minh và thay file PEM, Agent đọc lại ở kết nối tiếp theo. Không tự tải pin từ server. Khi có file pin, HTTP demo cũng bị từ chối. DNS proxy riêng do nhóm DNS quản lý.
+
+### Mất liên lạc và vô hiệu hóa card mạng
+
+Trong service, mất Wi-Fi, rút cáp, lỗi TLS hoặc server ngừng không tự khóa phiên. Windows Agent tiếp tục thực thi luật đã xác minh. Sau 7 ngày không liên lạc được, khay thêm cảnh báo. Mốc 7 ngày bao quát một tuần lịch và không làm gián đoạn việc học chỉ vì server hỏng. Chưa nhận luật hợp lệ sau khi ghép thì vẫn phải chờ luật.
+
+Khi Windows báo **tất cả** card Ethernet/Wi-Fi vật lý bị vô hiệu hóa (Device Manager, mã 22), service ngắt phiên `be` ngay ở lần kiểm tra kế tiếp, không chờ 7 ngày. Bật lại một card sẽ bỏ điều kiện khóa này. Lịch, quota và khóa từ phụ huynh vẫn áp dụng. WMI không xác định được ai tắt card. Phụ huynh cần bật lại card trước khi trẻ đăng nhập.

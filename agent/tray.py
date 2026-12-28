@@ -118,6 +118,8 @@ def main():
                     title += " · Tạm dừng ghi hoạt động"
                 if data.get("online") is False:
                     title += " · Ngoại tuyến"
+                if data.get("offline_warning"):
+                    title = "Mất kết nối 7 ngày · " + title
                 notice = data.get("notice", "")
             except (OSError, ValueError, http.client.HTTPException):
                 title, notice = "Mất kết nối service", ""

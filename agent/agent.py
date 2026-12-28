@@ -19,6 +19,7 @@ else:
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
 POLL_SECONDS = 10
+OFFLINE_WARNING_SECONDS = 7 * 86400
 
 GREEN = "#2f6f4f"
 ORANGE = "#b26a00"
@@ -106,6 +107,19 @@ class Controller:
         self.locked_once = bool(saved.get("locked_once"))
         self.last_tick = time.monotonic()
         self.last_save = 0.0
+        self.adapters_disabled = False
+        self.last_contact = saved.get("last_contact", time.time())
+        self.contact_tick = self.last_tick - max(0, time.time() - self.last_contact)
+
+    def connected(self):
+        self.last_contact = time.time()
+        self.contact_tick = time.monotonic()
+        self.online = True
+
+    def offline_warning(self):
+        return (
+            self.online is False and time.monotonic() - self.contact_tick >= OFFLINE_WARNING_SECONDS
+        )
 
     def poll_loop(self):
         while not self.stop.is_set():
@@ -113,7 +127,7 @@ class Controller:
                 policy = fetch_policy()
                 time_policy = TimePolicy.from_policy(policy)
                 self.latest_policy = policy, time_policy
-                self.online = True
+                self.connected()
             except (OSError, ValueError, http.client.HTTPException):
                 self.online = False
             self.stop.wait(POLL_SECONDS)
@@ -140,6 +154,10 @@ class Controller:
             self.locked_once = False
         if commands or confirmed:
             apply_commands(self.commands, commands, confirmed)
+        if self.adapters_disabled:
+            self.title, self.color = "Card mạng bị tắt", RED
+            self.notice = "Hãy nhờ phụ huynh bật lại card mạng."
+            return not locked
         idle_limit = self.time_policy.idle_limit_seconds
         if not locked and delta < 5 and (idle_limit == 0 or idle < idle_limit):
             self.used += delta
@@ -168,6 +186,7 @@ class Controller:
     def snapshot(self):
         return {
             "commands": self.commands,
+            "last_contact": self.last_contact,
             "day": self.day,
             "used_seconds": self.used,
             "policy": self.policy,

@@ -156,6 +156,7 @@ class Device:
                 if self.cached and not controller.paused.is_set() and time.monotonic() >= next_beat:
                     next_beat = time.monotonic() + 10
                     self.heartbeat()
+                    controller.connected()
                     next_beat = time.monotonic() + 60
                 envelope = self.send("/policy")
                 checked = self.checked(envelope)
@@ -163,7 +164,7 @@ class Device:
                     self.store.put("signed", envelope)
                     controller.latest_policy = checked
                     self.cached = checked
-                controller.online = True
+                controller.connected()
                 for sync in (
                     partial(self.store.flush, paused=controller.paused.is_set),
                     self.store.sync_requests,

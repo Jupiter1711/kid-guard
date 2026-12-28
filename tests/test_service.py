@@ -193,6 +193,7 @@ def test_startup_waits_for_db_and_disconnects_only_child(tmp_path, monkeypatch):
         store.transaction() as db,
         patch.object(service, "serve") as serve,
         patch.object(service, "run") as run,
+        patch.object(service.threading, "Thread") as thread,
     ):
         db.execute("BEGIN EXCLUSIVE")
 
@@ -205,6 +206,7 @@ def test_startup_waits_for_db_and_disconnects_only_child(tmp_path, monkeypatch):
         disconnect.assert_called_once_with(8)
         serve.assert_called_once()
         run.assert_called_once()
+        thread.return_value.start.assert_called_once()
         assert run.call_args.kwargs["paused"] is True
         assert worker.controller.used == 42
         assert worker.controller.stop is worker.stop
@@ -327,3 +329,52 @@ def test_missing_app_rules_and_policy_refresh_preserve_open_app(monkeypatch):
     monkeypatch.setattr(service, "enforce", scan)
     service.monitor_apps(controller, writes, Mock(cached=True, tokens={}))
     assert [c.args[0] for c in writes.event.call_args_list] == ["app_start", "app_stop"]
+
+
+def test_adapter_disable_is_distinct_from_link_loss(monkeypatch):
+    from agent.network import adapters_disabled
+
+    enabled = Mock(
+        PhysicalAdapter=True,
+        AdapterTypeID=0,
+        PNPDeviceID="PCI",
+        ConfigManagerErrorCode=0,
+        NetConnectionStatus=7,
+    )
+    disabled = Mock(
+        PhysicalAdapter=True, AdapterTypeID=9, PNPDeviceID="PCI", ConfigManagerErrorCode=22
+    )
+    virtual = Mock(
+        PhysicalAdapter=False, AdapterTypeID=0, PNPDeviceID="ROOT", ConfigManagerErrorCode=0
+    )
+    assert not adapters_disabled([])
+    assert not adapters_disabled([enabled, disabled])
+    controller = service.Controller({"policy": {"quota_minutes": 90}})
+    controller.adapters_disabled = adapters_disabled([disabled, virtual])
+    assert controller.step(False, 0)
+    assert not controller.step(True, 0)
+    controller.adapters_disabled = adapters_disabled([enabled])
+    assert not controller.step(False, 0)
+
+
+def test_seven_days_offline_warns_but_preserves_cached_limits(monkeypatch):
+    from agent import agent
+
+    now = 1000
+    monkeypatch.setattr(agent.time, "monotonic", lambda: now)
+    monkeypatch.setattr(agent.time, "time", lambda: now)
+    controller = service.Controller({"policy": {"quota_minutes": 5}})
+    controller.connected()
+    controller.online = False
+    now += 7 * 86400 - 1
+    assert not controller.offline_warning()
+    now += 1
+    restored = service.Controller(controller.snapshot())
+    restored.online = False
+    assert restored.offline_warning()
+    assert not restored.step(False, 0)
+    restored.used = 300
+    restored.locked_once = True
+    assert restored.step(False, 0)
+    restored.connected()
+    assert not restored.offline_warning()

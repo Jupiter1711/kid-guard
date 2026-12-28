@@ -280,6 +280,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
                 "collecting": not watch.paused,
                 "notice": message if time.monotonic() < expires else controller.notice,
                 "online": controller.online,
+                "offline_warning": controller.offline_warning(),
             }
             if controller.last_tick - controller.last_save >= 5:
                 writes.settings["usage"] = controller.snapshot()
@@ -338,7 +339,14 @@ class KidsService(win32serviceutil.ServiceFramework):
                 self.stop.wait(1)
         if self.stop.is_set():
             return
+        if __package__:
+            from .network import watch_adapters
+        else:
+            from network import watch_adapters
+
         with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
+            network = threading.Thread(target=watch_adapters, args=(self.controller,), daemon=True)
+            network.start()
             run(
                 self.controller,
                 self.store,
