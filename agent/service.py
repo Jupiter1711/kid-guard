@@ -112,7 +112,8 @@ def monitor_apps(controller, writes, device):
         apps = policy.get("apps")
         collecting = device and device.cached and not device.tokens.get("revoked")
         running = set() if collecting and not controller.paused.is_set() else None
-        if child and isinstance(apps, dict):
+        if child:
+            rules = apps.get("rules") if isinstance(apps, dict) else None
 
             def current(child=child, policy=policy):
                 session = active_child()
@@ -123,10 +124,12 @@ def monitor_apps(controller, writes, device):
                     and not controller.stop.is_set()
                 )
 
-            for message in enforce(child[0], apps.get("rules"), current, running):
+            for message in enforce(child[0], rules, current, running):
                 if not controller.paused.is_set():
                     writes.blocks.append((controller.day, message))
                 controller.app_notice = (time.monotonic() + 6, message)
+            if controller.policy is not policy and not controller.paused.is_set():
+                continue
             if not current():
                 running = set()
         if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
