@@ -177,17 +177,13 @@ def add_child(
     db: DB,
     session: Sess,
     name: Annotated[str, Form(min_length=1, max_length=50)],
-    birth_year: Annotated[str, Form(max_length=4)] = "",
     csrf_token: Annotated[str, Form()] = "",
 ):
     if session is None:
         return to_login()
     if not auth.csrf_ok(session, csrf_token):
         return csrf_failed()
-    year = int(birth_year) if birth_year.isdigit() else None
-    if year is not None and not 2005 <= year <= 2030:
-        return render_dashboard(request, db, session, error="Năm sinh không hợp lệ")
-    child = Child(parent_id=session.parent_id, name=name.strip(), birth_year=year)
+    child = Child(parent_id=session.parent_id, name=name.strip())
     db.add(child)
     db.commit()
     save_policy(db, child, default_policy(), session.parent_id, client_ip(request))

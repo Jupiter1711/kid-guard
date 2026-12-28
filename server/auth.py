@@ -128,7 +128,6 @@ def create_session(db: Session, parent: Parent, ip: str | None) -> tuple[str, We
         csrf_token=secrets.token_urlsafe(32),
         created_at=now,
         expires_at=now + SESSION_TTL,
-        ip=ip,
     )
     db.add(session)
     _audit(db, "auth.login", parent.id, ip, None)

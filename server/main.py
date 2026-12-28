@@ -12,7 +12,7 @@ from server.pages import PageExit, page_exit_handler
 
 @asynccontextmanager
 async def lifespan(_app):
-    init_db()  # tạo bảng nếu chưa có; tài khoản demo thì chạy: python -m server.seed
+    init_db()  # chạy migration còn thiếu; tài khoản demo thì chạy: python -m server.seed
     purge = asyncio.create_task(privacy.purge_forever())
     yield
     purge.cancel()

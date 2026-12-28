@@ -27,7 +27,6 @@ class Parent(Base):
     role: Mapped[str] = mapped_column(String(16), default="parent")  # parent | admin
     failed_logins: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None]
-    totp_secret: Mapped[str | None] = mapped_column(String(64))  # điểm cộng, G2
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     children: Mapped[list["Child"]] = relationship(
@@ -41,7 +40,6 @@ class Child(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     parent_id: Mapped[int] = mapped_column(ForeignKey("parents.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(50))
-    birth_year: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     parent: Mapped[Parent] = relationship(back_populates="children")
@@ -61,7 +59,6 @@ class Device(Base):
     name: Mapped[str] = mapped_column(String(64))
     fingerprint_hash: Mapped[str] = mapped_column(String(64))
     enrolled_at: Mapped[datetime] = mapped_column(default=utcnow)
-    last_seen_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]  # khác NULL = đã gỡ, mọi token bị từ chối
 
     child: Mapped[Child] = relationship(back_populates="devices")
@@ -117,7 +114,6 @@ class WebSession(Base):
     csrf_token: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     expires_at: Mapped[datetime]
-    ip: Mapped[str | None] = mapped_column(String(45))
 
 
 class Command(Base):
@@ -145,7 +141,6 @@ class DeviceStatus(Base):
         ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
     )
     state: Mapped[str] = mapped_column(String(8))  # active | idle | locked
-    used_sec_today: Mapped[int]
     policy_version: Mapped[int]
     clock_skew_sec: Mapped[int]  # giờ agent - giờ server; lệch nhiều = có thể chỉnh đồng hồ
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)

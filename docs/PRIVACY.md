@@ -1,0 +1,273 @@
+# Quyền riêng tư: OpenGuard Kids
+
+OpenGuard Kids giúp cha mẹ đặt giờ dùng máy và chặn nội dung không phù hợp cho con. Tài liệu này ghi rõ **mỗi trường dữ liệu dùng để làm gì, lưu bao lâu và ai xem được**.
+
+Bản viết cho trẻ đọc: [PRIVACY_CHO_TRE.md](PRIVACY_CHO_TRE.md).
+
+## 1. Phạm vi sử dụng
+
+- Chỉ dành cho **cha mẹ hoặc người giám hộ**, trên máy của con mình, và con phải được biết.
+- **Không dùng để theo dõi người lớn** (vợ chồng, nhân viên, bạn bè). Ứng dụng không có chế độ ẩn: biểu tượng OpenGuard luôn hiện ở góc màn hình.
+- Cha mẹ đồng ý bằng cách tạo mã và ghép máy của con. Thời điểm đó được lưu ở `devices.enrolled_at` và trong nhật ký thay đổi. Muốn rút lại đồng ý thì bấm **Gỡ** máy, rồi bấm **Xóa toàn bộ dữ liệu của con tôi**.
+- Căn cứ: Nghị định 13/2023/NĐ-CP (đề bài dẫn) và Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15, có hiệu lực từ 01/01/2026.
+- Đây là đồ án môn học, chỉ chạy trong phòng lab. Không thử trên trẻ em thật.
+
+## 2. Những thứ không bao giờ ghi
+
+- Nội dung tin nhắn, email, tài liệu.
+- Phím đã gõ, ảnh chụp màn hình, âm thanh, camera, vị trí.
+- Tiêu đề cửa sổ, đường dẫn tệp.
+- Địa chỉ đầy đủ của trang web. Chỉ giữ tên miền cấp hai: `vi.wikipedia.org/wiki/Meo` thành `wikipedia.org`.
+- Năm sinh, ảnh, trường lớp của trẻ.
+
+Dữ liệu không gửi cho bên thứ ba. Agent chỉ nói chuyện với server của gia đình.
+
+## 3. Dữ liệu trên server
+
+Cột **Ai xem được**:
+- **Phụ huynh**: người đã đăng nhập, chỉ thấy con của mình.
+- **Trẻ**: trang "Hôm nay em đã dùng gì" và "Bố mẹ đã đổi luật gì".
+- **Không hiện cho ai**: chỉ server dùng để chạy.
+
+Người giữ máy chạy server mở được tệp database, nên máy đó phải do chính phụ huynh quản lý.
+
+Server dọn dữ liệu quá hạn lúc khởi động và mỗi 6 giờ. "Theo tài khoản" nghĩa là giữ chừng nào tài khoản còn dùng.
+
+### 3.1. Hoạt động của trẻ
+
+#### `events`
+
+Đúng 7 trường của đề, thêm `id` làm khóa chính.
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Phân biệt các dòng | 90 ngày | Không hiện cho ai |
+| `ts` | Xếp sự kiện vào đúng ngày trong báo cáo | 90 ngày | Phụ huynh, trẻ |
+| `device_id` | Biết sự kiện từ máy nào | 90 ngày | Không hiện cho ai |
+| `child_id` | Biết sự kiện của trẻ nào, chống xem nhầm nhà khác | 90 ngày | Không hiện cho ai |
+| `type` | Phân loại: mở ứng dụng, bị chặn, bị khóa... | 90 ngày | Phụ huynh, trẻ |
+| `subject` | Tên ứng dụng hoặc tên miền cấp hai, để lập top 10 | 90 ngày | Phụ huynh, trẻ |
+| `duration_sec` | Tính thời gian dùng từng ứng dụng | 90 ngày | Phụ huynh, trẻ |
+| `policy_id` | Biết lúc đó đang áp dụng luật nào, để giải thích vì sao bị chặn | 90 ngày | Không hiện cho ai |
+
+#### `daily_usage`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `device_id` | Cộng đúng khi trẻ dùng nhiều máy | 90 ngày | Không hiện cho ai |
+| `day` | Vẽ biểu đồ theo ngày và tuần | 90 ngày | Phụ huynh, trẻ |
+| `child_id` | Biết số liệu của trẻ nào | 90 ngày | Không hiện cho ai |
+| `used_sec` | Tổng thời gian dùng máy trong ngày | 90 ngày | Phụ huynh, trẻ |
+
+#### `child_requests`
+
+Yêu cầu xin thêm giờ hoặc báo chặn nhầm. Lời nhắn hai phía được mã hóa AES-GCM.
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Phân biệt các yêu cầu | 90 ngày | Không hiện cho ai |
+| `device_id` | Cộng giờ đúng máy đã xin | 90 ngày | Không hiện cho ai |
+| `child_id` | Biết yêu cầu của trẻ nào | 90 ngày | Phụ huynh |
+| `client_id` | Gửi lại khi mất mạng mà không tạo yêu cầu trùng | 90 ngày | Không hiện cho ai |
+| `kind` | Xin thêm giờ hay báo chặn nhầm | 90 ngày | Phụ huynh, trẻ |
+| `minutes` | Số phút trẻ xin | 90 ngày | Phụ huynh, trẻ |
+| `subject` | Ứng dụng hoặc tên miền trẻ cho là bị chặn nhầm | 90 ngày | Phụ huynh, trẻ |
+| `reason_enc` | Lời của trẻ (đã mã hóa) | 90 ngày | Phụ huynh, trẻ |
+| `state` | Đang chờ, đồng ý hay từ chối | 90 ngày | Phụ huynh, trẻ |
+| `granted_minutes` | Số phút phụ huynh cho thật | 90 ngày | Phụ huynh, trẻ |
+| `message_enc` | Lời trả lời của phụ huynh (đã mã hóa) | 90 ngày | Phụ huynh, trẻ |
+| `created_at` | Yêu cầu xin giờ chỉ có nghĩa trong ngày | 90 ngày | Phụ huynh |
+| `decided_at` | Biết yêu cầu được trả lời lúc nào | 90 ngày | Phụ huynh |
+
+#### `device_security_log`
+
+Cảnh báo an ninh, tách khỏi `events` để giữ đúng 7 trường của đề.
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Phân biệt các dòng | 90 ngày | Không hiện cho ai |
+| `ts` | Biết cảnh báo xảy ra lúc nào | 90 ngày | Phụ huynh, trẻ |
+| `device_id` | Biết máy nào | 90 ngày | Phụ huynh, trẻ (hiện tên máy) |
+| `child_id` | Biết cảnh báo của trẻ nào | 90 ngày | Không hiện cho ai |
+| `type` | Đồng hồ bị chỉnh, biểu tượng bị tắt, ứng dụng bị gỡ | 90 ngày | Phụ huynh, trẻ |
+| `value` | Đồng hồ bị chỉnh lệch bao nhiêu giây | 90 ngày | Phụ huynh, trẻ |
+
+#### `device_status`
+
+Trạng thái mới nhất của máy, mỗi máy một dòng, ghi đè mỗi 60 giây.
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `device_id` | Biết trạng thái của máy nào | 90 ngày từ lần kết nối cuối | Không hiện cho ai |
+| `state` | Máy đang dùng, đang nghỉ hay đang khóa | 90 ngày từ lần kết nối cuối | Phụ huynh |
+| `policy_version` | Biết máy đã nhận luật mới chưa | 90 ngày từ lần kết nối cuối | Không hiện cho ai |
+| `clock_skew_sec` | Phát hiện đồng hồ bị chỉnh | 90 ngày từ lần kết nối cuối | Không hiện cho ai |
+| `updated_at` | Biết máy còn kết nối không | 90 ngày từ lần kết nối cuối | Phụ huynh |
+
+#### `event_receipts`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `device_id` | Mã chống trùng là của máy nào | 90 ngày | Không hiện cho ai |
+| `event_id` | Mã ngẫu nhiên, để gửi lại không bị đếm hai lần | 90 ngày | Không hiện cho ai |
+| `received_at` | Biết khi nào được xóa | 90 ngày | Không hiện cho ai |
+
+### 3.2. Luật và lệnh của phụ huynh
+
+#### `policies`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Phân biệt các phiên bản | Theo tài khoản | Không hiện cho ai |
+| `child_id` | Luật của trẻ nào | Theo tài khoản | Không hiện cho ai |
+| `version` | Agent biết có luật mới và từ chối luật cũ | Theo tài khoản | Phụ huynh |
+| `body_json` | Nội dung luật: giờ, lịch, ứng dụng, trang web | Theo tài khoản | Phụ huynh, trẻ (qua nhật ký) |
+| `created_at` | Ngày phát hành, nằm trong phần được ký | Theo tài khoản | Không hiện cho ai |
+| `created_by` | Ai đặt luật này | Theo tài khoản | Không hiện cho ai |
+
+#### `commands`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Máy của trẻ báo lại đã làm lệnh nào | 90 ngày | Không hiện cho ai |
+| `device_id` | Gửi lệnh đúng máy | 90 ngày | Không hiện cho ai |
+| `type` | Khóa ngay, mở khóa, thêm giờ, xóa dữ liệu | 90 ngày | Phụ huynh, trẻ (qua nhật ký) |
+| `value` | Số phút được thêm | 90 ngày | Phụ huynh, trẻ (qua nhật ký) |
+| `created_at` | Bỏ lệnh quá 24 giờ chưa làm | 90 ngày | Không hiện cho ai |
+| `acked_at` | Ngừng gửi lại lệnh đã làm xong | 90 ngày | Không hiện cho ai |
+
+#### `audit_log`
+
+Nhật ký thay đổi: ai, lúc nào, từ đâu, giá trị cũ và mới.
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Xếp thứ tự | 90 ngày | Không hiện cho ai |
+| `ts` | Lúc thay đổi | 90 ngày | Phụ huynh, trẻ |
+| `parent_id` | Ai thay đổi | 90 ngày | Phụ huynh (thấy email), trẻ (chỉ thấy "Bố mẹ") |
+| `child_id` | Thay đổi của trẻ nào | 90 ngày | Không hiện cho ai |
+| `ip` | Phát hiện người lạ dùng tài khoản | 90 ngày | Phụ huynh |
+| `action` | Đã làm gì | 90 ngày | Phụ huynh, trẻ |
+| `old_value` | Giá trị trước khi đổi | 90 ngày | Phụ huynh, trẻ |
+| `new_value` | Giá trị sau khi đổi | 90 ngày | Phụ huynh, trẻ |
+
+### 3.3. Tài khoản, máy và đăng nhập
+
+Mọi mã bí mật chỉ lưu bản băm, không lưu bản gốc.
+
+#### `parents`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Phân biệt tài khoản | Theo tài khoản | Không hiện cho ai |
+| `email` | Đăng nhập, ghi tên người đổi luật | Theo tài khoản | Phụ huynh |
+| `password_hash` | Kiểm tra mật khẩu, băm Argon2id | Theo tài khoản | Không hiện cho ai |
+| `role` | Phân quyền | Theo tài khoản | Không hiện cho ai |
+| `failed_logins` | Đếm số lần sai để khóa tạm | Theo tài khoản | Không hiện cho ai |
+| `locked_until` | Khóa 15 phút sau 5 lần sai | Theo tài khoản | Không hiện cho ai |
+| `created_at` | Đối chiếu khi có sự cố tài khoản | Theo tài khoản | Không hiện cho ai |
+
+#### `children`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Phân biệt các con | Theo tài khoản | Không hiện cho ai |
+| `parent_id` | Con của ai, để chặn nhà khác xem | Theo tài khoản | Không hiện cho ai |
+| `name` | Tên gọi trên màn hình, có thể dùng biệt danh | Theo tài khoản | Phụ huynh, trẻ |
+| `created_at` | Đối chiếu khi có sự cố tài khoản | Theo tài khoản | Không hiện cho ai |
+
+#### `devices`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Mã ngẫu nhiên của máy | Đến 90 ngày sau khi gỡ máy | Không hiện cho ai |
+| `child_id` | Máy của trẻ nào | Đến 90 ngày sau khi gỡ máy | Không hiện cho ai |
+| `name` | Phân biệt các máy trên màn hình | Đến 90 ngày sau khi gỡ máy | Phụ huynh, trẻ |
+| `fingerprint_hash` | Nhận ra cùng một máy ghép lại, chỉ lưu bản băm | Đến 90 ngày sau khi gỡ máy | Không hiện cho ai |
+| `enrolled_at` | Thời điểm cha mẹ đồng ý ghép máy | Đến 90 ngày sau khi gỡ máy | Không hiện cho ai |
+| `revoked_at` | Máy đã gỡ thì từ chối mọi kết nối | Đến 90 ngày sau khi gỡ máy | Không hiện cho ai |
+
+#### `device_tokens`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Phân biệt các token | 90 ngày sau khi hết hạn | Không hiện cho ai |
+| `device_id` | Token của máy nào | 90 ngày sau khi hết hạn | Không hiện cho ai |
+| `kind` | Token truy cập hay token đổi mới | 90 ngày sau khi hết hạn | Không hiện cho ai |
+| `token_hash` | Kiểm tra token, chỉ lưu bản băm | 90 ngày sau khi hết hạn | Không hiện cho ai |
+| `expires_at` | Hạn 15 phút hoặc 30 ngày | 90 ngày sau khi hết hạn | Không hiện cho ai |
+| `revoked_at` | Phát hiện token cũ bị dùng lại | 90 ngày sau khi hết hạn | Không hiện cho ai |
+
+#### `pairing_codes`
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `code_hash` | Kiểm tra mã ghép, chỉ lưu bản băm | 10 phút, dọn trong 6 giờ | Không hiện cho ai |
+| `child_id` | Ghép máy cho trẻ nào | 10 phút, dọn trong 6 giờ | Không hiện cho ai |
+| `expires_at` | Mã chỉ dùng được 10 phút | 10 phút, dọn trong 6 giờ | Phụ huynh |
+| `used_at` | Mã chỉ dùng được một lần | 10 phút, dọn trong 6 giờ | Không hiện cho ai |
+
+#### `web_sessions`
+
+Phiên đăng nhập của phụ huynh. Bấm **Đăng xuất** thì xóa ngay.
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `token_hash` | Nhận ra phiên đăng nhập, chỉ lưu bản băm | 12 giờ, dọn trong 6 giờ | Không hiện cho ai |
+| `parent_id` | Phiên của ai | 12 giờ, dọn trong 6 giờ | Không hiện cho ai |
+| `csrf_token` | Chống trang lạ gửi lệnh thay phụ huynh | 12 giờ, dọn trong 6 giờ | Không hiện cho ai |
+| `created_at` | Đối chiếu với lần đăng nhập trong nhật ký | 12 giờ, dọn trong 6 giờ | Không hiện cho ai |
+| `expires_at` | Tự đăng xuất sau 12 giờ | 12 giờ, dọn trong 6 giờ | Không hiện cho ai |
+
+#### `child_view_tokens`
+
+Vé vào trang của trẻ, chỉ xem được, không sửa được.
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `token_hash` | Kiểm tra vé, chỉ lưu bản băm | 30 phút, dọn trong 6 giờ | Không hiện cho ai |
+| `child_id` | Mở đúng trang của trẻ | 30 phút, dọn trong 6 giờ | Không hiện cho ai |
+| `kind` | Mã mở trang (60 giây) hay phiên xem (30 phút) | 30 phút, dọn trong 6 giờ | Không hiện cho ai |
+| `expires_at` | Vé tự hết hạn | 30 phút, dọn trong 6 giờ | Không hiện cho ai |
+
+## 4. Dữ liệu trên máy của trẻ
+
+Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở được.
+
+| Dữ liệu | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| Số giây đã dùng hôm nay | Tính hết giờ, kể cả khi mất mạng | Đếm lại từ đầu mỗi ngày | Trẻ, phụ huynh |
+| Số lần bị chặn | Màn hình "Hôm nay em đã dùng gì" | Hôm nay và hôm qua | Trẻ |
+| Sự kiện chờ gửi | Không mất số liệu khi mất mạng | Đến khi server nhận | Không hiện cho ai |
+| Yêu cầu của trẻ và câu trả lời | Trẻ xem lại phản hồi | Chưa có hạn (xem mục 7) | Trẻ, phụ huynh |
+| Luật đã ký | Vẫn áp dụng đúng luật khi mất mạng | Đến khi có luật mới | Trẻ (qua nhật ký), phụ huynh |
+| Token của máy | Kết nối với server | Đến khi gỡ máy | Không hiện cho ai |
+| Tên miền vừa bị chặn | Hiện thông báo lý do | Trong bộ nhớ, tắt máy là mất | Trẻ |
+
+## 5. Bảo vệ dữ liệu
+
+- Mật khẩu băm Argon2id. Token, mã ghép và phiên chỉ lưu bản băm SHA-256.
+- Lời nhắn của trẻ và phụ huynh mã hóa AES-GCM, khóa cất bằng DPAPI hoặc biến môi trường.
+- Server hỗ trợ TLS 1.2 trở lên. Luật gửi xuống máy của trẻ có chữ ký Ed25519.
+- Mọi truy vấn lọc theo phụ huynh đang đăng nhập, đoán mã số của nhà khác cũng không xem được.
+
+## 6. Quyền xem và xóa
+
+| Muốn | Làm ở đâu |
+| --- | --- |
+| Xem dữ liệu của con | Trang chính → **Báo cáo** |
+| Xem ai đã đổi luật | Trang chính → **Nhật ký thay đổi** |
+| Trẻ xem dữ liệu của mình | Biểu tượng OpenGuard → **Hôm nay em đã dùng gì** |
+| Xóa toàn bộ dữ liệu của con | Báo cáo → **Xóa toàn bộ dữ liệu của con tôi** |
+| Ngừng thu thập | Trang chính → **Gỡ** máy |
+
+Nút xóa bỏ ngay mọi thứ trong `events`, `daily_usage`, `child_requests`, `device_security_log` và `device_status`, rồi ra lệnh cho máy của con xóa bộ đệm. Sự kiện cũ gửi lên muộn cũng bị từ chối. Hồ sơ, luật, máy đã ghép và nhật ký thay đổi được giữ lại.
+
+## 7. Giới hạn hiện tại
+
+- Chưa có nút xóa tài khoản phụ huynh. Muốn xóa hết thì xóa tệp `server\data\ogk.db`.
+- Agent chưa làm lệnh xóa bộ đệm (`wipe_data`), và chưa tự xóa yêu cầu cũ của trẻ trên máy.
+- Agent chưa ghim chứng chỉ TLS, nên bản demo với agent còn chạy HTTP trong mạng máy ảo.
+- Mục 4 viết theo nhánh `feature/tray-recovery` và `feature/dns-sprint2`. Hai nhánh này vào `main` thì kiểm lại.
+
+Thêm, đổi hoặc bỏ cột trong `server/models.py` thì phải sửa mục 3. `tests/test_privacy_doc.py` sẽ báo lỗi nếu quên.
