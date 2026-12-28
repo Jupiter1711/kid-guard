@@ -17,18 +17,24 @@ import win32serviceutil
 import win32ts
 
 if __package__:
+    from . import device as device_mod
+    from . import dns_proxy
     from .agent import Controller, load_state
     from .apps import enforce
     from .cache import Store, is_busy
     from .device import DATABASE, Device
+    from .dns_service import DNSProxyRuntime
     from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
     from .recovery import TrayWatch
     from .session_idle import SessionIdle
 else:
+    import device as device_mod
+    import dns_proxy
     from apps import enforce
     from cache import Store, is_busy
     from device import DATABASE, Device
+    from dns_service import DNSProxyRuntime
     from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
     from recovery import TrayWatch
@@ -244,7 +250,63 @@ class PendingWrites:
         return True
 
 
-def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
+DNS_RETRY_SECONDS = 10
+
+
+def create_dns_runtime():
+    return DNSProxyRuntime(sync_mode="external", manage_os_protection=True)
+
+
+def resolve_public_key_pem(device):
+    inline_pem = getattr(device, "public_key_pem", None)
+    if isinstance(inline_pem, str) and inline_pem:
+        return inline_pem
+    try:
+        if device_mod.KEY.exists():
+            return device_mod.KEY.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return None
+
+
+def sync_dns_policy(
+    dns_runtime, controller, store, device, last_applied, last_rejected, pubkey_pem
+):
+    if dns_runtime is None:
+        return last_applied, last_rejected
+    if device is not None:
+        tokens = getattr(device, "tokens", None)
+        if not pubkey_pem or not isinstance(tokens, dict):
+            return last_applied, last_rejected
+        child_id = tokens.get("child_id")
+        if type(child_id) is not int:
+            return last_applied, last_rejected
+        envelope = getattr(device, "signed_envelope", None)
+        if not isinstance(envelope, dict) and getattr(device, "cached", None) is not None:
+            try:
+                envelope = store.get("signed")
+            except sqlite3.Error:
+                return last_applied, last_rejected
+        if not isinstance(envelope, dict) or envelope == last_applied or envelope == last_rejected:
+            return last_applied, last_rejected
+        verdict, _ = dns_runtime.apply_signed_envelope(
+            envelope,
+            public_key_pem=pubkey_pem,
+            expected_child_id=child_id,
+        )
+        if verdict in ("accept", "unchanged"):
+            return envelope, None
+        servicemanager.LogErrorMsg(f"OpenGuard Kids: rejected DNS policy envelope ({verdict})")
+        return last_applied, envelope
+
+    policy = controller.policy
+    if isinstance(policy, dict) and policy != last_applied:
+        dns_proxy.apply_policy(policy, persist=True, cache_path=dns_runtime.cache_path)
+        return policy, None
+    return last_applied, last_rejected
+
+
+def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, dns_runtime=None):
     watch = TrayWatch(paused)
     controller.paused = threading.Event()
     if watch.paused:
@@ -256,6 +318,46 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
     )
     writes = PendingWrites(store)
     controller.app_notice = (0, "")
+
+    def on_dns_block(event):
+        # DNS lọc cho cả máy, nhưng chỉ ghi nhận khi trẻ đang dùng và máy đã ghép (như monitor_apps)
+        if not active_child():
+            return
+        controller.app_notice = (time.monotonic() + 6, str(event["message_vi"]))
+        if controller.paused.is_set():
+            return
+        detail = {"subject": event["domain"], "reason": event["reason"]}
+        if isinstance(event.get("policy_version"), int):
+            detail["policy_version"] = event["policy_version"]
+        with writes.activity_lock:
+            writes.blocks.append((controller.day, f"Web: {event['domain']}"))
+            if device and device.cached and not device.tokens.get("revoked"):
+                writes.event("blocked_domain", detail)
+
+    dns_started = False
+    next_dns_retry = 0.0
+    applied_dns_policy = None
+    rejected_dns_policy = None
+    pubkey_pem = resolve_public_key_pem(device) if dns_runtime is not None and device else None
+    if dns_runtime is not None:
+        dns_proxy.register_block_listener(on_dns_block)
+        try:
+            dns_runtime.start()
+            dns_started = True
+        except OSError as exc:
+            next_dns_retry = time.monotonic() + DNS_RETRY_SECONDS
+            servicemanager.LogErrorMsg(f"OpenGuard Kids: DNS proxy startup failed: {exc}")
+        if dns_started:
+            applied_dns_policy, rejected_dns_policy = sync_dns_policy(
+                dns_runtime,
+                controller,
+                store,
+                device,
+                applied_dns_policy,
+                rejected_dns_policy,
+                pubkey_pem,
+            )
+
     session_idle = SessionIdle()
     controller.idle_session = None
     monitor = threading.Thread(target=monitor_apps, args=(controller, writes, device), daemon=True)
@@ -271,6 +373,26 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
     previously_blocked = False
     try:
         while not controller.stop.is_set():
+            if dns_runtime is not None:
+                if not dns_started and time.monotonic() >= next_dns_retry:
+                    try:
+                        dns_runtime.start()
+                        dns_started = True
+                    except OSError as exc:
+                        next_dns_retry = time.monotonic() + DNS_RETRY_SECONDS
+                        servicemanager.LogErrorMsg(f"OpenGuard Kids: DNS proxy retry failed: {exc}")
+                if dns_started:
+                    if device and not pubkey_pem:
+                        pubkey_pem = resolve_public_key_pem(device)
+                    applied_dns_policy, rejected_dns_policy = sync_dns_policy(
+                        dns_runtime,
+                        controller,
+                        store,
+                        device,
+                        applied_dns_policy,
+                        rejected_dns_policy,
+                        pubkey_pem,
+                    )
             child = active_child()
             restart = watch.check(time.monotonic(), child[0] if child else None, ipc.pulse)
             if watch.paused and controller.paused.is_set() and writes.pause_change is None:
@@ -367,6 +489,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
             controller.stop.wait(1)
     finally:
         controller.stop.set()
+        if dns_runtime is not None:
+            dns_proxy.unregister_block_listener(on_dns_block)
+            if dns_started:
+                dns_runtime.stop()
         monitor.join(timeout=1)
         writes.settings["usage"] = controller.snapshot()
         if not writes.flush():
@@ -432,6 +558,7 @@ class KidsService(win32serviceutil.ServiceFramework):
                 self.device,
                 saved_time=self.saved_time,
                 paused=self.paused,
+                dns_runtime=create_dns_runtime(),
             )
 
     def SvcStop(self):

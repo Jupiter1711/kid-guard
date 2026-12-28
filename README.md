@@ -130,14 +130,16 @@ Nếu chép Agent thủ công vào Windows, chép toàn bộ tệp Python trong 
 
 ## Chạy DNS proxy trong máy ảo
 
-DNS proxy chặn tên miền theo luật của server, kể cả tên miền con. Tên miền bị chặn được trả về `127.0.0.2`, nơi proxy phục vụ một trang giải thích lý do chặn. Không cần cài thêm thư viện.
+DNS proxy chặn tên miền theo luật của server, kể cả tên miền con, lắng nghe song song IPv4 (`127.0.0.1:53`) và IPv6 (`[::1]:53`). Tên miền bị chặn được trả về `127.0.0.2`, nơi proxy phục vụ một trang giải thích lý do chặn. Không cần cài thêm thư viện ngoài khi chạy độc lập.
+
+- **Biến môi trường `OGK_UPSTREAM`**: Địa chỉ máy chủ DNS cấp trên mà proxy chuyển tiếp tên miền được phép tới. Khi chạy trên Windows, `dns_proxy.py` và `dns_guard.py` tự phát hiện DNS IPv4 thật của card mạng đang hoạt động trước khi đổi sang `127.0.0.1`; chỉ khi không phát hiện được mới dùng giá trị dự phòng mặc định **`10.0.2.3`** (địa chỉ này **chỉ dùng được trong mạng VirtualBox NAT**). Khi chạy ngoài VirtualBox NAT (Wi-Fi/LAN thật hoặc VM Bridged), đặt rõ `OGK_UPSTREAM` (ví dụ `set OGK_UPSTREAM=192.168.1.1` hoặc `1.1.1.1`) trước khi khởi chạy nếu muốn cố định máy chủ DNS cấp trên.
 
 Làm bằng tài khoản `phuhuynh` (admin):
 
 1. Mở CMD bằng **Run as administrator**, chạy `python C:\ogk\agent\dns_proxy.py` và để cửa sổ chạy.
-2. Chuột phải `C:\ogk\agent\dns_on.bat` → **Run as administrator** để máy ảo dùng DNS `127.0.0.1`.
+2. Chuột phải `C:\ogk\agent\dns_on.bat` → **Run as administrator** để bật bảo vệ DNS (trỏ `127.0.0.1` & `::1`, dựng luật tường lửa cổng `53`/`853`, tắt DoH trình duyệt).
 3. Thử: `nslookup example.com` ra `127.0.0.2`; mở `http://example.com` thấy trang báo chặn.
-4. Xong thì chạy `dns_off.bat` bằng quyền admin để trả DNS về mặc định, rồi mới tắt proxy.
+4. Xong thì chạy `dns_off.bat` bằng quyền admin để gỡ bảo vệ và trả DNS về mặc định, rồi mới tắt proxy.
 
 ## Đổi cấu trúc database
 
@@ -170,6 +172,8 @@ python -c "import sys; print(sys.version, sys.executable)"
 python -m pip install -r \\VBoxSvr\ogk\agent\requirements.txt
 mkdir "%ProgramFiles%\OpenGuardKids"
 copy \\VBoxSvr\ogk\agent\*.py "%ProgramFiles%\OpenGuardKids\"
+copy \\VBoxSvr\ogk\agent\categories.csv "%ProgramFiles%\OpenGuardKids\"
+copy \\VBoxSvr\ogk\agent\server_pub.pem "%ProgramFiles%\OpenGuardKids\"
 copy \\VBoxSvr\ogk\agent\install-service.cmd "%ProgramFiles%\OpenGuardKids\"
 cd /d "%ProgramFiles%\OpenGuardKids"
 install-service.cmd
@@ -185,7 +189,7 @@ Nếu WTS thiếu thời điểm thao tác, service chạy `session_idle.py` b�
 
 Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Task Scheduler mở khay qua tác vụ `OpenGuardKidsTray` khi `be` đăng nhập, bằng quyền thông thường. Gỡ tác vụ bằng `schtasks.exe /Delete /TN OpenGuardKidsTray` khi gỡ service. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
 
-Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules` và hiện lý do qua khay. Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
+Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules`, đồng thời chạy nhúng `DNSProxyRuntime(sync_mode="external")` lọc tên miền, ép SafeSearch và hiện lý do qua khay. Nếu chạy service ngoài mạng VirtualBox NAT (nơi mặc định dự phòng `10.0.2.3` không tồn tại), có thể đặt biến môi trường hệ thống `OGK_UPSTREAM` tới DNS thật của mạng (khi không đặt, `dns_guard.py` tự phát hiện DNS IPv4 đang hoạt động của card mạng trước khi trỏ về `127.0.0.1`). Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
 
 ### Ghép đôi service với API v1
 

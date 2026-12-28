@@ -99,10 +99,13 @@ class Device:
         self.store = store
         self.tokens = store.get("device")
         self.server = store.get("server")
-        self.key = load_pem_public_key(KEY.read_bytes())
+        raw_key = KEY.read_bytes()
+        self.public_key_pem = raw_key.decode("utf-8")
+        self.key = load_pem_public_key(raw_key)
         self.version = 0
         envelope = store.get("signed")
         self.cached = self.checked(envelope) if envelope else None
+        self.signed_envelope = envelope if self.cached else None
 
     def checked(self, envelope):
         checked = verify(envelope, self.key, self.tokens["child_id"], self.version)
@@ -237,6 +240,7 @@ class Device:
                     self.store.put("signed", envelope)
                     controller.latest_policy = checked
                     self.cached = checked
+                    self.signed_envelope = envelope
                 controller.connected()
                 for sync in (
                     partial(

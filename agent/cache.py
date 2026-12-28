@@ -21,10 +21,16 @@ def api_event(event, server_date):
         item["ts"] = server_date.isoformat()
     if kind in {"app_start", "app_stop", "blocked_app"}:
         item["subject"] = detail["name"]
+    elif kind in {"blocked_domain", "domain_query"}:
+        item["subject"] = detail["subject"]
     if kind == "app_stop":
         item["duration_sec"] = min(86400, max(0, detail["duration_sec"]))
     if kind == "clock_changed" and "value" in detail:
         item["value"] = min(2**31 - 1, max(-(2**31 - 1), detail["value"]))
+    if isinstance(detail.get("policy_version"), int) and not isinstance(
+        detail.get("policy_version"), bool
+    ):
+        item["policy_version"] = detail["policy_version"]
     return item
 
 
