@@ -155,7 +155,7 @@ def test_add_child_creates_default_policy(client, db, two_families):
     csrf = client.headers["X-CSRF-Token"]
     r = client.post(
         "/children",
-        data={"name": "Bé Mới", "birth_year": "2018", "csrf_token": csrf},
+        data={"name": "Bé Mới", "csrf_token": csrf},
         follow_redirects=False,
     )
     assert r.status_code == 303

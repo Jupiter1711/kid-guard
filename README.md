@@ -47,6 +47,8 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
 
 `python -m server.seed` tạo database SQLite `server\data\ogk.db` và tài khoản demo `demo@openguard.test` / `demo-phuhuynh-2026` (2 trẻ, mỗi trẻ có chính sách mặc định cho 6–11 tuổi). Chạy lại nhiều lần cũng không sao. Muốn làm lại từ đầu thì xóa `server\data\ogk.db`.
 
+Database cũ tự được nâng cấp mỗi khi server khởi động, không cần xóa đi tạo lại. Cách thêm bảng hoặc cột: xem [Đổi cấu trúc database](#đổi-cấu-trúc-database).
+
 Muốn xem thử báo cáo khi chưa có agent thì chạy thêm `python -m server.sample_data` (thêm máy "PC mẫu" với 8 tuần số liệu giả cho Bé An).
 
 `python -m server.signing init` tạo khóa ký policy `server\data\signing_key.pem` (bí mật, không commit) và xuất khóa công khai `agent\server_pub.pem` cho agent. Chỉ máy chạy server demo mới commit file `server_pub.pem` này.
@@ -81,6 +83,24 @@ Lệnh `init` xuất `agent\server_tls.pem` để agent ghim. Với VM NAT, thê
 7. Bấm **Cấu hình luật** để đổi quota, lịch tuần, ứng dụng và trang web bị chặn. Mỗi lần lưu tạo một phiên bản luật mới, xem lại ở **Nhật ký thay đổi**.
 8. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
 
+## Tài khoản admin
+
+Có ba vai trò:
+
+| Vai trò | Làm được gì |
+| --- | --- |
+| Phụ huynh (`parent`) | Quản lý con của mình |
+| Trẻ (`child-view`) | Chỉ xem trang của mình, mở từ biểu tượng OpenGuard |
+| Admin (`admin`) | Như phụ huynh, thêm trang `/admin` để mở khóa đăng nhập và xóa tài khoản. Không xem được dữ liệu của trẻ nhà khác |
+
+Trên web không có chỗ nào đổi vai trò. Muốn đặt admin thì đăng ký tài khoản như bình thường, rồi chạy trên máy có server:
+
+```
+python -m server.admin email-da-dang-ky@example.com
+```
+
+Đăng nhập tài khoản đó và bấm **Quản trị tài khoản** ở trang chính. Người không phải admin mở `/admin` sẽ nhận 404.
+
 ## Chạy agent trong máy ảo
 
 Chế độ tùy chọn để thử giao diện bằng script Python. Bỏ qua nếu đã cài service.
@@ -108,6 +128,14 @@ Làm bằng tài khoản `phuhuynh` (admin):
 2. Chuột phải `C:\ogk\agent\dns_on.bat` → **Run as administrator** để máy ảo dùng DNS `127.0.0.1`.
 3. Thử: `nslookup example.com` ra `127.0.0.2`; mở `http://example.com` thấy trang báo chặn.
 4. Xong thì chạy `dns_off.bat` bằng quyền admin để trả DNS về mặc định, rồi mới tắt proxy.
+
+## Đổi cấu trúc database
+
+1. Sửa `server/models.py`.
+2. Thêm một tệp SQL mới vào `server/migrations/`, số tăng dần, ví dụ `0003_them_cot_x.sql`. Tệp chỉ cần câu lệnh thay đổi, ví dụ `ALTER TABLE children ADD COLUMN x INTEGER;`.
+3. Chạy `python -m pytest tests/test_migrations.py`. Test sẽ báo nếu tệp SQL và `models.py` không khớp nhau.
+
+Không sửa tệp SQL đã vào `main`, vì database của người khác đã chạy tệp đó rồi. Muốn sửa thì thêm tệp mới.
 
 ## Kiểm tra code trước khi push
 

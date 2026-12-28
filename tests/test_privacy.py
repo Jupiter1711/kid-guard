@@ -6,6 +6,7 @@ from server.models import (
     AuditLog,
     ChildRequest,
     DailyUsage,
+    Device,
     DeviceSecurityLog,
     DeviceStatus,
     DeviceToken,
@@ -13,7 +14,7 @@ from server.models import (
     EventReceipt,
     utcnow,
 )
-from tests.conftest import assert_private, text_of
+from tests.conftest import assert_private, login_as, text_of
 from tests.test_child_requests import item, sync
 from tests.test_events import ago, event, send
 from tests.test_heartbeat import beat
@@ -30,6 +31,20 @@ def test_purge_removes_only_rows_older_than_90_days(client, db, device):
     privacy.purge_expired(db, utcnow() + timedelta(days=92))
     for model in (Event, DeviceSecurityLog, EventReceipt, ChildRequest, DailyUsage, AuditLog):
         assert db.query(model).count() == 0, model
+
+
+def test_purge_forgets_silent_and_revoked_devices(client, db, device):
+    beat(client, device)
+    privacy.purge_expired(db, utcnow() + timedelta(days=92))
+    assert db.query(DeviceStatus).count() == 0
+    assert db.query(Device).count() == 1
+
+    login_as(client, "a@example.test")
+    assert client.delete(f"/api/v1/devices/{device['device_id']}").status_code == 204
+    privacy.purge_expired(db, utcnow() + timedelta(days=89))
+    assert db.query(Device).count() == 1
+    privacy.purge_expired(db, utcnow() + timedelta(days=92))
+    assert db.query(Device).count() == 0
 
 
 def test_wipe_clears_server_and_tells_agent(client, db, device, two_families):

@@ -81,7 +81,6 @@ def add_sample(db: Session, child: Child) -> None:
         DeviceStatus(
             device_id=device.id,
             state="idle",
-            used_sec_today=35 * 60,
             policy_version=policy.version if policy else 0,
             clock_skew_sec=0,
         )

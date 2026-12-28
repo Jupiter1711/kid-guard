@@ -8,7 +8,7 @@
       <button type="submit" class="link">Đăng xuất</button>
     </form>
   </div>
-  <p class="muted">{{ parent.email }}</p>
+  <p class="muted">{{ parent.email }}{% if parent.role == "admin" %} · <a href="/admin">Quản trị tài khoản</a>{% endif %}</p>
   {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
   {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
 
@@ -48,7 +48,7 @@
   <h2>Các con</h2>
   {% for item in children %}
   <div class="card">
-    <b>{{ item.child.name }}</b>{% if item.child.birth_year %} · sinh {{ item.child.birth_year }}{% endif %}
+    <b>{{ item.child.name }}</b>
     <div>Hôm nay đã dùng {{ item.today.used | duration }} / {{ (item.today.quota + item.today.bonus) | duration }}</div>
     <div class="meter"><span style="width: {{ item.today.percent }}%"></span></div>
     <div class="actions">
@@ -94,8 +94,6 @@
     {{ csrf() }}
     <label for="name">Tên gọi</label>
     <input id="name" name="name" maxlength="50" required>
-    <label for="birth_year">Năm sinh (không bắt buộc)</label>
-    <input id="birth_year" name="birth_year" type="number" min="2005" max="2030">
     <button type="submit">Thêm</button>
   </form>
 
