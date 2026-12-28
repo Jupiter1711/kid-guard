@@ -94,11 +94,12 @@ def disconnect_child(session):
         servicemanager.LogErrorMsg(f"Không ngắt được phiên {session}: {exc.winerror}")
 
 
-def update_apps(started, running, now, writes):
+def update_apps(started, running, now, writes, *, ended_at=None):
     # A multi-process app counts once until its last process exits.
     for name in sorted(started.keys() - running):
         duration = int(now - started.pop(name))
-        writes.event("app_stop", {"name": name, "duration_sec": duration})
+        detail = {"name": name, "duration_sec": duration}
+        writes.event("app_stop", detail, when=ended_at)
     for name in sorted(running - started.keys()):
         started[name] = now
         writes.event("app_start", {"name": name})
@@ -106,6 +107,7 @@ def update_apps(started, running, now, writes):
 
 def monitor_apps(controller, writes, device):
     started = {}
+    last_tick = last_time = None
     while not controller.stop.wait(1):
         child = active_child()
         policy = controller.policy
@@ -124,18 +126,32 @@ def monitor_apps(controller, writes, device):
                     and not controller.stop.is_set()
                 )
 
-            for message in enforce(child[0], rules, current, running):
+            for name, message in enforce(child[0], rules, current, running):
                 if not controller.paused.is_set():
                     writes.blocks.append((controller.day, message))
+                    if collecting:
+                        writes.event("blocked_app", {"name": name})
                 controller.app_notice = (time.monotonic() + 6, message)
             if controller.policy is not policy and not controller.paused.is_set():
                 continue
-            if not current():
+            idle_limit = controller.time_policy.idle_limit_seconds
+            if running is not None and (not current() or (idle_limit and child[1] >= idle_limit)):
                 running = set()
         if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
             started.clear()
         else:
-            update_apps(started, running, time.monotonic(), writes)
+            tick = time.monotonic()
+            now = writes.event_time
+            # End the previous interval before sleep or midnight, on its own report day.
+            if (
+                started
+                and last_time
+                and now
+                and (tick - last_tick > 5 or last_time.date() != now.date())
+            ):
+                update_apps(started, set(), last_tick, writes, ended_at=last_time)
+            last_tick, last_time = tick, now
+            update_apps(started, running, tick, writes)
     if started and not controller.paused.is_set() and not device.tokens.get("revoked"):
         update_apps(started, set(), time.monotonic(), writes)
 
@@ -161,12 +177,13 @@ class PendingWrites:
     def __init__(self, store):
         self.store = store
         self.events = deque()
+        self.event_time = None
         self.blocks = deque()
         self.settings = {}
         self.pause_change = None
 
-    def event(self, kind, detail):
-        self.events.append(self.store.make_event(kind, detail))
+    def event(self, kind, detail, *, when=None):
+        self.events.append(self.store.make_event(kind, detail, when or self.event_time))
 
     def flush(self):
         try:
@@ -247,8 +264,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
                     writes.settings["trusted_time"] = clock.anchor.isoformat()
                 now = time.monotonic()
                 local = clock.now(now)
-                if not watch.paused and clock.detect_change(datetime.now(VIETNAM), now):
-                    writes.event("clock_changed", {"expected": local.isoformat()})
+                writes.event_time = local
+                wall = datetime.now(VIETNAM)
+                if not watch.paused and clock.detect_change(wall, now):
+                    writes.event("clock_changed", {"value": int((wall - local).total_seconds())})
                 limit = controller.time_policy.idle_limit_seconds
                 device.state = (
                     "locked" if not child else "idle" if limit and idle >= limit else "active"
@@ -259,7 +278,11 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
                 controller.last_tick = time.monotonic()
                 blocked = child is not None
             else:
+                warned = controller.warned.copy()
                 blocked = controller.step(child is None, idle, local, commands, confirmed)
+                if device and not watch.paused:
+                    for _ in controller.warned - warned:
+                        writes.event("quota_warning", {})
             if commands or confirmed:
                 writes.settings["usage"] = controller.snapshot()
             if blocked and child:

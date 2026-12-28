@@ -265,7 +265,7 @@ def test_first_policy_arrival_waits_until_next_clock_tick(tmp_path, monkeypatch)
 def test_app_duration_and_pause_do_not_count_hidden_time(tmp_path, monkeypatch):
     store = service.Store(tmp_path / "events.db")
     writes = service.PendingWrites(store)
-    controller = Mock(policy={"apps": {"rules": []}})
+    controller = Mock(time_policy=Mock(idle_limit_seconds=300), policy={"apps": {"rules": []}})
     controller.stop.is_set.return_value = False
     controller.paused.is_set.side_effect = lambda: paused[0]
     paused = [False]
@@ -307,7 +307,7 @@ def test_app_duration_and_pause_do_not_count_hidden_time(tmp_path, monkeypatch):
 
 
 def test_missing_app_rules_and_policy_refresh_preserve_open_app(monkeypatch):
-    controller = Mock(policy={"version": 1})
+    controller = Mock(time_policy=Mock(idle_limit_seconds=300), policy={"version": 1})
     controller.stop.wait.side_effect = [False, False, False, True]
     controller.stop.is_set.return_value = False
     controller.paused.is_set.return_value = False
@@ -321,7 +321,7 @@ def test_missing_app_rules_and_policy_refresh_preserve_open_app(monkeypatch):
 
     writes = Mock()
 
-    def first_start(kind, detail):
+    def first_start(kind, detail, **kwargs):
         if kind == "app_start":
             controller.policy = {"version": 2}
 
@@ -358,11 +358,10 @@ def test_adapter_disable_is_distinct_from_link_loss(monkeypatch):
 
 
 def test_seven_days_offline_warns_but_preserves_cached_limits(monkeypatch):
-    from agent import agent
 
     now = 1000
-    monkeypatch.setattr(agent.time, "monotonic", lambda: now)
-    monkeypatch.setattr(agent.time, "time", lambda: now)
+    monkeypatch.setattr(service.time, "monotonic", lambda: now)
+    monkeypatch.setattr(service.time, "time", lambda: now)
     controller = service.Controller({"policy": {"quota_minutes": 5}})
     controller.connected()
     controller.online = False
@@ -392,3 +391,75 @@ def test_disabled_physical_pci_adapter_with_missing_type():
     assert adapters_disabled([card])
     card.PNPDeviceID = r"BTH\MS_BTHPAN"
     assert not adapters_disabled([card])
+
+
+def test_app_duration_excludes_idle_and_reports_blocked_filename(monkeypatch, tmp_path):
+    controller = Mock(policy={}, day="2026-12-28", time_policy=Mock(idle_limit_seconds=60))
+    controller.stop.wait.side_effect = [False, False, False, True]
+    controller.stop.is_set.return_value = False
+    controller.paused.is_set.return_value = False
+    idle = iter([0, 0, 60, 60, 0, 0])
+    monkeypatch.setattr(service, "active_child", lambda: (8, next(idle)))
+    monkeypatch.setattr(service, "time", Mock(monotonic=Mock(side_effect=[0, 1, 61, 161, 165])))
+
+    def scan(session, rules, current, running):
+        running.add("editor.exe")
+        if not controller.app_notice:
+            yield "game.exe", "Đã chặn trò chơi"
+
+    controller.app_notice = None
+    monkeypatch.setattr(service, "enforce", scan)
+    writes = service.PendingWrites(service.Store(tmp_path / "db"))
+    service.monitor_apps(controller, writes, Mock(cached=True, tokens={}))
+    assert writes.events[0]["detail"] == {"name": "game.exe"}
+    assert [e["detail"]["duration_sec"] for e in writes.events if e["kind"] == "app_stop"] == [
+        60,
+        4,
+    ]
+
+
+def test_unpaired_idle_session_keeps_app_enforcement_active(monkeypatch):
+    controller = Mock(policy={}, time_policy=Mock(idle_limit_seconds=60))
+    controller.stop.wait.side_effect = [False, False, True]
+    controller.stop.is_set.return_value = False
+    controller.paused.is_set.return_value = False
+    monkeypatch.setattr(service, "active_child", lambda: (8, 60))
+    scan = Mock(return_value=())
+    monkeypatch.setattr(service, "enforce", scan)
+    writes = Mock()
+    service.monitor_apps(controller, writes, None)
+    assert scan.call_count == 2
+    writes.event.assert_not_called()
+
+
+def test_sleep_across_midnight_keeps_usage_on_its_original_day(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+
+    controller = Mock(policy={}, time_policy=Mock(idle_limit_seconds=0))
+    controller.stop.is_set.return_value = False
+    controller.paused.is_set.return_value = False
+    writes = service.PendingWrites(service.Store(tmp_path / "db"))
+    start = datetime(2026, 12, 28, 23, 59, 55, tzinfo=service.VIETNAM)
+    ticks = iter([0, 3, 90000, 90001, None])
+
+    def wait(_):
+        tick = next(ticks)
+        if tick is None:
+            return True
+        writes.event_time = start + timedelta(seconds=tick)
+        return False
+
+    def scan(session, rules, current, running):
+        running.add("editor.exe")
+        return ()
+
+    controller.stop.wait.side_effect = wait
+    monkeypatch.setattr(service, "active_child", lambda: (8, 0))
+    monkeypatch.setattr(service, "enforce", scan)
+    monkeypatch.setattr(
+        service, "time", Mock(monotonic=Mock(side_effect=[0, 3, 90000, 90001, 90002]))
+    )
+    service.monitor_apps(controller, writes, Mock(cached=True, tokens={}))
+    first, second = [e for e in writes.events if e["kind"] == "app_stop"]
+    assert first["occurred_at"] == (start + timedelta(seconds=3)).isoformat()
+    assert [first["detail"]["duration_sec"], second["detail"]["duration_sec"]] == [3, 2]

@@ -72,6 +72,6 @@ def enforce(session, rules, still_active, running=None):
                 running.add(path.name.casefold())
             if label and still_active() and proc.is_running() and proc.exe() == str(path):
                 proc.terminate()
-                yield f"Đã chặn {label} theo quy định của phụ huynh."
+                yield path.name.casefold(), f"Đã chặn {label} theo quy định của phụ huynh."
         except (psutil.Error, OSError, ValueError):
             continue

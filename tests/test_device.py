@@ -94,11 +94,11 @@ def test_paused_device_only_sends_alert_and_explicit_requests(tmp_path):
         "/events/batch",
         "/child-requests/sync",
     ]
-    assert [e["kind"] for e in agent.send.call_args_list[1].args[1]["events"]] == ["tray_failure"]
+    assert [e["type"] for e in agent.send.call_args_list[1].args[1]["events"]] == ["tray_failure"]
 
 
 @pytest.mark.parametrize(
-    "path,body", [("/heartbeat", {}), ("/events/batch", {"events": [{"kind": "session_blocked"}]})]
+    "path,body", [("/heartbeat", {}), ("/events/batch", {"events": [{"type": "locked"}]})]
 )
 def test_pause_during_refresh_prevents_activity_retry(monkeypatch, path, body):
     import threading

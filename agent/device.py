@@ -9,6 +9,7 @@ import os
 import sqlite3
 import time
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from functools import partial
 from pathlib import Path
 from queue import SimpleQueue
@@ -52,7 +53,7 @@ class Unauthorized(OSError):
     pass
 
 
-def request(server, path, body=None, token=None):
+def request(server, path, body=None, token=None, *, headers_out=None):
     conn = connection(server)
     headers = {"Content-Type": "application/json"}
     if token:
@@ -68,6 +69,8 @@ def request(server, path, body=None, token=None):
             raise Unauthorized(result.get("error"))
         if not 200 <= response.status < 300:
             raise OSError(response.status)
+        if headers_out is not None:
+            headers_out["date"] = response.getheader("Date")
         return result
     finally:
         conn.close()
@@ -76,6 +79,7 @@ def request(server, path, body=None, token=None):
 class Device:
     tokens_dirty = False
     paused = None
+    policy_date = None
 
     def persist_tokens(self):
         self.store.put("device", self.tokens)
@@ -101,9 +105,23 @@ class Device:
         # Recheck immediately before each transmission, including after token rotation.
         if self.paused is not None and self.paused.is_set():
             if path == "/heartbeat" or (
-                path == "/events/batch" and any(e["kind"] != "tray_failure" for e in body["events"])
+                path == "/events/batch" and any(e["type"] != "tray_failure" for e in body["events"])
             ):
                 raise InterruptedError("D7: paused activity transmission")
+        if path == "/policy":
+            headers = {}
+            result = request(
+                self.server, path, body, self.tokens["access_token"], headers_out=headers
+            )
+            self.policy_date = None
+            if headers.get("date"):
+                try:
+                    stamp = parsedate_to_datetime(headers["date"])
+                    if stamp.tzinfo is not None:
+                        self.policy_date = stamp
+                except (ValueError, OverflowError):
+                    logging.warning("Invalid HTTP Date on policy response")
+            return result
         return request(self.server, path, body, self.tokens["access_token"])
 
     def send(self, path, body=None):
@@ -166,7 +184,11 @@ class Device:
                     self.cached = checked
                 controller.connected()
                 for sync in (
-                    partial(self.store.flush, paused=controller.paused.is_set),
+                    partial(
+                        self.store.flush,
+                        paused=controller.paused.is_set,
+                        server_date=self.policy_date,
+                    ),
                     self.store.sync_requests,
                 ):
                     try:
