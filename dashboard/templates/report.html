@@ -5,6 +5,8 @@
   <a class="back" href="/">← Trang chính</a>
   <h1>Báo cáo của {{ child.name }}</h1>
   <p class="muted">Con xem được đúng những số liệu này. <a href="/children/{{ child.id }}/preview">Xem trang của con</a></p>
+  {% if notice == "wiped" %}<div class="notice" role="status">Đã xóa dữ liệu trên server và gửi lệnh xóa xuống máy của con.</div>{% endif %}
+  {% if notice == "wrong_name" %}<div class="error" role="alert">Tên không khớp nên chưa xóa gì.</div>{% endif %}
 
   <section class="card">
     <h3>Hôm nay</h3>
@@ -14,4 +16,14 @@
   </section>
 
   {{ parts.body(report, "/children/" ~ child.id ~ "/report", ranges, "con") }}
+
+  <h2 id="xoa-du-lieu">Xóa toàn bộ dữ liệu của con tôi</h2>
+  <p>Xóa ngay báo cáo, yêu cầu, cảnh báo và trạng thái máy của {{ child.name }} trên server, đồng thời ra lệnh cho máy của con xóa bộ đệm. Không khôi phục được.</p>
+  <p class="muted">Luật, máy đã ghép và nhật ký thay đổi của bố mẹ được giữ lại. Dữ liệu quá 90 ngày thì tự xóa.</p>
+  <form method="post" action="/children/{{ child.id }}/wipe">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="confirm_name">Gõ tên “{{ child.name }}” để xác nhận</label>
+    <input id="confirm_name" name="confirm_name" maxlength="50" autocomplete="off" required>
+    <button type="submit" class="danger">Xóa toàn bộ dữ liệu</button>
+  </form>
 {% endblock %}

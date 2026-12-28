@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from server import audit_view, child_view, reports
 from server.models import Child
-from server.pages import DB, OwnChild, PageExit, templates
+from server.pages import DB, OwnChild, PageExit, Reader, templates
 
 router = APIRouter()
 
@@ -34,8 +34,15 @@ def _audit(request, db, child, number, **extra):
 
 
 @router.get("/children/{child_id}/report")
-def parent_report(request: Request, db: DB, child: OwnChild, range: RangeKey = "7d"):
-    return _report(request, db, child, range)
+def parent_report(
+    request: Request,
+    db: DB,
+    session: Reader,
+    child: OwnChild,
+    range: RangeKey = "7d",
+    notice: str = "",
+):
+    return _report(request, db, child, range, csrf_token=session.csrf_token, notice=notice)
 
 
 @router.get("/children/{child_id}/audit")

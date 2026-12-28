@@ -1,9 +1,10 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from server import legacy, web, web_manage, web_report, ws
+from server import legacy, privacy, web, web_manage, web_report, ws
 from server.api_v1 import ApiError, api_error_handler, router, validation_error_handler
 from server.db import init_db
 from server.pages import PageExit, page_exit_handler
@@ -12,7 +13,11 @@ from server.pages import PageExit, page_exit_handler
 @asynccontextmanager
 async def lifespan(_app):
     init_db()  # tạo bảng nếu chưa có; tài khoản demo thì chạy: python -m server.seed
+    purge = asyncio.create_task(privacy.purge_forever())
     yield
+    purge.cancel()
+    with suppress(asyncio.CancelledError):
+        await purge
 
 
 app = FastAPI(title="OpenGuard Kids Server", lifespan=lifespan)
