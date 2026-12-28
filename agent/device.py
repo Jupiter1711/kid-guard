@@ -116,6 +116,10 @@ class Device:
                 path == "/events/batch" and any(e["type"] != "tray_failure" for e in body["events"])
             ):
                 raise InterruptedError("D7: paused activity transmission")
+        if path in ("/events/batch", "/child-requests/sync"):
+            with self.wipe_lock:
+                if self.pending_wipes:
+                    raise InterruptedError("Wipe awaiting local commit")
         if path == "/policy":
             headers = {}
             result = request(
@@ -185,13 +189,6 @@ class Device:
                     self.pending_wipes.add(key)
         self.inbox.put((when, time.monotonic(), commands, confirmed))
 
-    def send_activity(self, path, body):
-        # A wipe may arrive over WS after SQLite supplied this batch.
-        with self.wipe_lock:
-            if self.pending_wipes:
-                raise InterruptedError("Wipe awaiting local commit")
-        return self.send(path, body)
-
     def can_upload(self):
         with self.wipe_lock:
             if not self.pending_wipes:
@@ -251,7 +248,7 @@ class Device:
                 ):
                     try:
                         if self.can_upload():
-                            sync(self.send_activity)
+                            sync(self.send)
                     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                         controller.online = False
             except sqlite3.Error as exc:
