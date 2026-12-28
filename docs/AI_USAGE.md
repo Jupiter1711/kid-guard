@@ -2,9 +2,9 @@
 
 ## Hồ Trần Quốc Thắng — Server và dashboard
 
-Công cụ: Claude Code (Anthropic), chạy ngay trong thư mục repo.
+Công cụ: Claude (Anthropic). Từ Sprint 2 dùng Claude Code, chạy ngay trong thư mục repo.
 
-- **Sprint 1** (CI, database, đăng nhập, ghép đôi, ký luật, heartbeat): hỏi Claude Code cách tạo nhánh và nhờ giải thích các tệp của bản khung. **[Thắng điền: phần code Sprint 1 tự viết hay có dùng công cụ AI nào khác]**
+- **Sprint 1** (CI, database, đăng nhập, ghép đôi, ký luật, heartbeat): Claude viết một phần code, tôi ghép và sửa lại. Tôi cũng nhờ Claude Code giải thích các tệp của bản khung.
 - **Sprint 2 và 3, code server và dashboard:** Claude Code viết phần lớn code và kiểm thử theo từng task tôi giao: nhận sự kiện theo lô, duyệt yêu cầu của trẻ, WebSocket, trang luật, báo cáo, TLS, xóa dữ liệu, migration, vai trò admin, CSV, TOTP, gợi ý nghỉ mắt. Mỗi task một nhánh. Tôi chọn thứ tự làm, tự commit, push, mở PR và merge.
 - **Tài liệu:** Claude Code soạn `API.md`, `PRIVACY.md`, `PRIVACY_CHO_TRE.md` và bản nháp báo cáo phần server, gồm cả sơ đồ và ảnh chụp dashboard.
 - **Review PR:** Claude Code đọc diff, chạy thử PR của Minh và Thịnh rồi soạn nhận xét. Tôi quyết định merge hay yêu cầu sửa. Hai lỗi còn lại của PR phần DNS do Claude Code sửa theo yêu cầu của tôi: ghi tên miền bị chặn khi trẻ chưa đăng nhập, và gói UDP quá lớn làm dừng DNS.
@@ -14,7 +14,7 @@ Công cụ: Claude Code (Anthropic), chạy ngay trong thư mục repo.
 - CI chạy ruff và pytest trên từng PR. Năm kịch bản tích hợp chạy với server thật và agent giả (`tests/test_integration.py`).
 - Chạy mã agent trên `main` với server thật trên cùng laptop, phiên Windows giả lập, để đo lệnh khẩn và thử xóa dữ liệu.
 - Với lỗi lệnh xóa dữ liệu và hai lỗi DNS, chạy kiểm thử mới trên code cũ để chắc là kiểm thử bắt được lỗi.
-- **[Thắng điền: những phần tự mở lên thử, tự đọc lại code]**
+- Tôi tự mở dashboard bấm thử, đọc lại code trước khi commit hoặc merge, chạy kiểm thử ở máy mình và chạy thử agent trong máy ảo VirtualBox.
 
 AI đã làm sai và cách phát hiện:
 
