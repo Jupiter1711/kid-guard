@@ -257,6 +257,7 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | Muốn | Làm ở đâu |
 | --- | --- |
 | Xem dữ liệu của con | Trang chính → **Báo cáo** |
+| Tải số liệu 7 ngày qua ra tệp CSV | Báo cáo → **Tải tệp CSV** |
 | Xem ai đã đổi luật | Trang chính → **Nhật ký thay đổi** |
 | Trẻ xem dữ liệu của mình | Biểu tượng OpenGuard → **Hôm nay em đã dùng gì** |
 | Xóa toàn bộ dữ liệu của con | Báo cáo → **Xóa toàn bộ dữ liệu của con tôi** |
@@ -264,6 +265,8 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | Xóa tài khoản và mọi dữ liệu của gia đình | Nhờ admin của server xóa ở trang `/admin` |
 
 Nút xóa bỏ ngay mọi thứ trong `events`, `daily_usage`, `child_requests`, `device_security_log` và `device_status`, rồi ra lệnh cho máy của con xóa bộ đệm. Sự kiện cũ gửi lên muộn cũng bị từ chối. Hồ sơ, luật, máy đã ghép và nhật ký thay đổi được giữ lại.
+
+Tệp CSV chứa đúng số liệu trên trang báo cáo, không có lời nhắn, email hay địa chỉ IP. Tệp nằm trên máy của phụ huynh nên nút xóa và hạn 90 ngày không áp dụng cho nó, phụ huynh tự xóa.
 
 Xóa tài khoản thì bỏ ngay mọi thứ ở mục 3 của gia đình đó: tài khoản, phiên đăng nhập, hồ sơ các con, máy, luật, báo cáo, yêu cầu và nhật ký về các con. Chỉ còn nhật ký đăng nhập (giờ, IP), không còn gắn với tài khoản nào, và nhật ký của admin có ghi email (xem `audit_log`). Cả hai tự xóa sau 90 ngày.
 

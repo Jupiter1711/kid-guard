@@ -17,6 +17,13 @@
 
   {{ parts.body(report, "/children/" ~ child.id ~ "/report", ranges, "con") }}
 
+  <section class="card">
+    <h3>Tải báo cáo tuần</h3>
+    <p>Số liệu 7 ngày qua trong một tệp CSV, mở được bằng Excel.</p>
+    <p class="muted">Tệp nằm trên máy của bạn nên không tự xóa sau 90 ngày. Dùng xong thì bạn tự xóa.</p>
+    <a class="button small" href="/children/{{ child.id }}/report.csv" download>Tải tệp CSV</a>
+  </section>
+
   <h2 id="xoa-du-lieu">Xóa toàn bộ dữ liệu của con tôi</h2>
   <p>Xóa ngay báo cáo, yêu cầu, cảnh báo và trạng thái máy của {{ child.name }} trên server, đồng thời ra lệnh cho máy của con xóa bộ đệm. Không khôi phục được.</p>
   <p class="muted">Luật, máy đã ghép và nhật ký thay đổi của bố mẹ được giữ lại. Dữ liệu quá 90 ngày thì tự xóa.</p>
