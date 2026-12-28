@@ -220,7 +220,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
     if watch.paused:
         controller.paused.set()
     poller = threading.Thread(
-        target=device.sync if device else controller.poll_loop,
+        target=device.run if device else controller.poll_loop,
         args=(controller,) if device else (),
         daemon=True,
     )
@@ -237,6 +237,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
             tzinfo=VIETNAM, hour=23, minute=59, second=59
         )
     clock = Clock(start, time.monotonic())
+    ack_pending = False
     previously_blocked = False
     try:
         while not controller.stop.is_set():
@@ -299,6 +300,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
                         writes.event("quota_warning", {})
             if commands or confirmed:
                 writes.settings["usage"] = controller.snapshot()
+                ack_pending = bool(controller.commands.get("acks"))
             if blocked and child:
                 if not previously_blocked:
                     writes.settings["usage"] = controller.snapshot()
@@ -325,6 +327,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
                 if local:
                     writes.settings["trusted_time"] = local.isoformat()
             writes.flush()
+            if device and ack_pending and "usage" not in writes.settings:
+                ack_pending = False
+                device.ack_due.set()
+                device.wake.set()
             controller.stop.wait(1)
     finally:
         controller.stop.set()
@@ -332,6 +338,8 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
         writes.settings["usage"] = controller.snapshot()
         if not writes.flush():
             servicemanager.LogErrorMsg("Agent stopped with unsaved data")
+        if device:
+            device.wake.set()
         poller.join(timeout=6)
 
 

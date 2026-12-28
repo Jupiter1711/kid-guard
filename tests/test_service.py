@@ -487,3 +487,33 @@ def test_console_without_wts_input_does_not_use_logon_as_last_input(monkeypatch)
     monkeypatch.setenv("COMPUTERNAME", "PC")
     assert service.active_child() == (1, None)
     api.WTSFreeMemory.assert_called_once()
+
+
+def test_urgent_lock_disconnects_before_ack_and_survives_busy_database(tmp_path, monkeypatch):
+    from datetime import datetime
+    from queue import SimpleQueue
+
+    store = service.Store(tmp_path / "agent.db")
+    controller = service.Controller({})
+    agent = Mock(cached=True, inbox=SimpleQueue())
+    command = {"id": "cmd_1", "type": "lock_now"}
+    agent.inbox.put((datetime.now(service.VIETNAM), service.time.monotonic(), [command], []))
+    monkeypatch.setattr(service, "active_child", lambda: (4, 0))
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    with store.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+
+        def tick(_):
+            if db.in_transaction:
+                disconnect.assert_called_once_with(4)
+                agent.ack_due.set.assert_not_called()
+                db.rollback()
+            else:
+                assert store.get("usage")["commands"]["acks"] == ["cmd_1"]
+                agent.ack_due.set.assert_called_once()
+                controller.stop.set()
+
+        monkeypatch.setattr(controller.stop, "wait", tick)
+        service.run(controller, store, Mock(pulse=service.time.monotonic()), agent)

@@ -69,6 +69,7 @@ def test_pending_restarts_and_accepts_only_verified_policy(tmp_path, monkeypatch
         agent.send = Mock(side_effect=[response])
         controller = Mock()
         controller.stop.is_set.side_effect = [False, True]
+        agent.wake = Mock()
         agent.sync(controller)
     assert device.Device(store).cached[0] == policy
 
@@ -88,6 +89,7 @@ def test_paused_device_only_sends_alert_and_explicit_requests(tmp_path):
     agent.cached = ({"version": 1}, None)
     agent.checked = Mock(return_value=agent.cached)
     agent.send = Mock(side_effect=[{}, {"accepted_ids": []}, {"responses": []}])
+    agent.wake = Mock()
     agent.sync(controller)
     assert [c.args[0] for c in agent.send.call_args_list] == [
         "/policy",

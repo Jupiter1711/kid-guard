@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -21,11 +22,13 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 if __package__:
     from .cache import Store, is_busy
     from .heartbeat import parse_response
+    from .realtime import listen
     from .time_policy import TimePolicy
     from .transport import connection
 else:
     from cache import Store, is_busy
     from heartbeat import parse_response
+    from realtime import listen
     from time_policy import TimePolicy
     from transport import connection
 
@@ -80,12 +83,15 @@ class Device:
     tokens_dirty = False
     paused = None
     policy_date = None
+    rejected_token = None
 
     def persist_tokens(self):
         self.store.put("device", self.tokens)
         self.tokens_dirty = False
 
     def __init__(self, store):
+        self.wake = threading.Event()
+        self.ack_due = threading.Event()
         self.inbox = SimpleQueue()
         self.state = "locked"
         self.store = store
@@ -135,6 +141,10 @@ class Device:
             if exc.args[0] != "token_expired":
                 self.revoke()
                 raise
+        self.refresh()
+        return self.authorized_request(path, body)
+
+    def refresh(self):
         refresh = {k: self.tokens[k] for k in ("device_id", "refresh_token")}
         try:
             updated = request(self.server, "/token/refresh", refresh)
@@ -146,7 +156,6 @@ class Device:
         self.tokens = updated
         self.tokens_dirty = True
         self.persist_tokens()
-        return self.authorized_request(path, body)
 
     def revoke(self):
         self.tokens = {"child_id": self.tokens["child_id"], "revoked": True}
@@ -163,15 +172,41 @@ class Device:
             "agent_time": datetime.now(UTC).isoformat(),
             "acked_commands": confirmed,
         }
-        when, commands = parse_response(self.send("/heartbeat", body))
+        self.receive(self.send("/heartbeat", body), confirmed)
+
+    def receive(self, payload, confirmed=()):
+        when, commands = parse_response(payload)
         self.inbox.put((when, time.monotonic(), commands, confirmed))
+
+    def run(self, controller):
+        listener = threading.Thread(target=listen, args=(self, controller.stop), daemon=True)
+        listener.start()
+        try:
+            self.sync(controller)
+        finally:
+            listener.join(timeout=2)
 
     def sync(self, controller):
         self.paused = controller.paused
         next_beat = 0
-        while not controller.stop.is_set():
+        while True:
+            self.wake.clear()
+            if controller.stop.is_set():
+                return
             try:
-                if self.cached and not controller.paused.is_set() and time.monotonic() >= next_beat:
+                if self.rejected_token and self.rejected_token == self.tokens.get("access_token"):
+                    if self.rejection == "token_expired":
+                        self.refresh()
+                    else:
+                        self.revoke()
+                        controller.online = False
+                        return
+                if (
+                    self.cached
+                    and not controller.paused.is_set()
+                    and (self.ack_due.is_set() or time.monotonic() >= next_beat)
+                ):
+                    self.ack_due.clear()
                     next_beat = time.monotonic() + 10
                     self.heartbeat()
                     controller.connected()
@@ -208,7 +243,7 @@ class Device:
                 if controller.paused.is_set() or not self.cached
                 else max(1, min(10, next_beat - time.monotonic()))
             )
-            controller.stop.wait(delay)
+            self.wake.wait(delay)
 
 
 def save_pairing(store, server, tokens):
