@@ -195,6 +195,8 @@ Service lưu SQLite ở `%ProgramData%\OpenGuardKids\agent.db`. Trước lần c
 
 Agent gửi lô qua `POST /api/v1/events/batch`. Server chống trùng theo thiết bị và `event_id`. Agent xóa các ID trong lô được chấp nhận hoặc bị từ chối với lý do vĩnh viễn theo mục 4b của API. Khi thiếu xác nhận, Agent giữ sự kiện để thử lại. Nếu thời điểm ghi vượt quá giờ HTTP của server hơn 5 phút, Agent dùng giờ phản hồi policy làm mốc ước tính khi gửi. Mốc này không điều chỉnh quota.
 
+Khi nâng cấp, cài lại phụ thuộc trong `agent/requirements.txt` để có `websockets`. Sau khi xác minh luật đầu tiên, service mở `/api/v1/ws` với cùng quy tắc ghim TLS. Lệnh khẩn được thực hiện ngay, ghi vào SQLite rồi xác nhận bằng heartbeat. Khi mất kết nối, service thử lại sau 1, 2, 4, 8, 16 rồi 30 giây và tiếp tục dùng heartbeat dự phòng.
+
 Sau khi ghép, service gửi heartbeat mỗi 60 giây, lấy giờ server cộng thời gian monotonic và ghi sự kiện khi lệch quá 120 giây. Nếu khởi động lại khi offline, Agent dùng mốc đã lưu và đợi server xác nhận trước khi sang ngày mới. Lệnh mở khóa từ phụ huynh chỉ bỏ khóa từ xa, lịch và quota vẫn áp dụng.
 
 Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.
@@ -203,7 +205,7 @@ Hai mục minh bạch trong menu khay hiển thị thời gian đã dùng, trạ
 
 Nếu khay không còn gửi tín hiệu, service yêu cầu Task Scheduler mở lại trong phiên trẻ. Sau 3 lỗi trong 120 giây, service dừng cả việc ghi lịch sử hoạt động lẫn việc gửi heartbeat, tiếp tục áp dụng quota và chặn ứng dụng, đồng thời xếp cảnh báo `tray_failure` để gửi qua API sự kiện. Khi khay ổn định lại 120 giây, service tiếp tục ghi hoạt động. ACL thư mục SQLite chỉ cấp toàn quyền cho SYSTEM và Administrators. Kiểm tra bằng `icacls "%ProgramData%\OpenGuardKids"`.
 
-Trong thời gian tạm dừng, Agent vẫn tải luật, gửi cảnh báo lỗi khay và chuyển yêu cầu do trẻ chủ động tạo nếu server hỗ trợ. Các sự kiện hoạt động trước đó nằm trong SQLite đến khi giám sát hoạt động lại.  Bộ đếm quota vẫn chạy để thực thi luật. Giờ server và lệnh của phụ huynh (kể cả cộng phút đã duyệt) phải chờ heartbeat hoạt động lại.
+Trong thời gian tạm dừng, Agent vẫn tải luật, gửi cảnh báo lỗi khay và chuyển yêu cầu do trẻ chủ động tạo nếu server hỗ trợ. Các sự kiện hoạt động trước đó nằm trong SQLite đến khi giám sát hoạt động lại.  Bộ đếm quota vẫn chạy để thực thi luật. Agent vẫn nhận lệnh qua WebSocket, nhưng chờ heartbeat hoạt động lại để gửi xác nhận.
 
 Nếu trẻ không thể đăng nhập đủ lâu để khay phục hồi, mở CMD bằng quyền Administrator trong phiên phụ huynh và chạy khi service đang hoạt động.
 
