@@ -94,11 +94,24 @@ def disconnect_child(session):
         servicemanager.LogErrorMsg(f"Không ngắt được phiên {session}: {exc.winerror}")
 
 
-def monitor_apps(controller, writes):
+def update_apps(started, running, now, writes):
+    # A multi-process app counts once until its last process exits.
+    for name in sorted(started.keys() - running):
+        duration = int(now - started.pop(name))
+        writes.event("app_stop", {"name": name, "duration_sec": duration})
+    for name in sorted(running - started.keys()):
+        started[name] = now
+        writes.event("app_start", {"name": name})
+
+
+def monitor_apps(controller, writes, device):
+    started = {}
     while not controller.stop.wait(1):
         child = active_child()
         policy = controller.policy
         apps = policy.get("apps")
+        collecting = device and device.cached and not device.tokens.get("revoked")
+        running = set() if collecting and not controller.paused.is_set() else None
         if child and isinstance(apps, dict):
 
             def current(child=child, policy=policy):
@@ -110,10 +123,18 @@ def monitor_apps(controller, writes):
                     and not controller.stop.is_set()
                 )
 
-            for message in enforce(child[0], apps.get("rules"), current):
+            for message in enforce(child[0], apps.get("rules"), current, running):
                 if not controller.paused.is_set():
                     writes.blocks.append((controller.day, message))
                 controller.app_notice = (time.monotonic() + 6, message)
+            if not current():
+                running = set()
+        if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
+            started.clear()
+        else:
+            update_apps(started, running, time.monotonic(), writes)
+    if started and not controller.paused.is_set() and not device.tokens.get("revoked"):
+        update_apps(started, set(), time.monotonic(), writes)
 
 
 def restart_tray():
@@ -178,7 +199,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
     )
     writes = PendingWrites(store)
     controller.app_notice = (0, "")
-    monitor = threading.Thread(target=monitor_apps, args=(controller, writes), daemon=True)
+    monitor = threading.Thread(target=monitor_apps, args=(controller, writes, device), daemon=True)
     monitor.start()
     poller.start()
     start = datetime.fromisoformat(saved_time) if saved_time else datetime.now(VIETNAM)
@@ -266,10 +287,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False):
             controller.stop.wait(1)
     finally:
         controller.stop.set()
+        monitor.join(timeout=1)
         writes.settings["usage"] = controller.snapshot()
         if not writes.flush():
             servicemanager.LogErrorMsg("Agent stopped with unsaved data")
-        monitor.join(timeout=1)
         poller.join(timeout=6)
 
 

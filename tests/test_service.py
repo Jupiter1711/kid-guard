@@ -258,3 +258,47 @@ def test_first_policy_arrival_waits_until_next_clock_tick(tmp_path, monkeypatch)
     assert controller.day == "2020-01-01"
     assert int(controller.used) == 42
     disconnect.assert_called_once_with(8)
+
+
+def test_app_duration_and_pause_do_not_count_hidden_time(tmp_path, monkeypatch):
+    store = service.Store(tmp_path / "events.db")
+    writes = service.PendingWrites(store)
+    controller = Mock(policy={"apps": {"rules": []}})
+    controller.stop.is_set.return_value = False
+    controller.paused.is_set.side_effect = lambda: paused[0]
+    paused = [False]
+
+    def child():
+        return (8, 0)
+
+    monkeypatch.setattr(service, "active_child", child)
+    scans = iter([True, True, True, False, False])
+
+    def scan(session, rules, current, running):
+        if next(scans) and running is not None:
+            running.add("editor.exe")
+        return ()
+
+    monkeypatch.setattr(service, "enforce", scan)
+
+    def wait(_):
+        paused[0], done = next(ticks)
+        return done
+
+    ticks = iter(
+        [
+            (False, False),
+            (True, False),
+            (False, False),
+            (False, False),
+            (False, False),
+            (False, True),
+        ]
+    )
+    controller.stop.wait.side_effect = wait
+    monkeypatch.setattr(service, "time", Mock(monotonic=Mock(side_effect=[1, 100, 105, 106])))
+    service.monitor_apps(controller, writes, Mock(cached=True, tokens={}))
+    assert writes.flush()
+    events = store.pending()
+    assert [e["kind"] for e in events] == ["app_start", "app_start", "app_stop"]
+    assert events[-1]["detail"] == {"name": "editor.exe", "duration_sec": 5}
