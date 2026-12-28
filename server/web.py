@@ -5,12 +5,12 @@ Mọi form ghi đều kèm csrf_token ẩn; thiếu hoặc sai → 403.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
-from server import auth, devices, legacy
+from server import auth, child_requests, devices, legacy
+from server.clock import to_vn
 from server.crud import (
     get_child_of_parent,
     get_device_of_parent,
@@ -19,37 +19,22 @@ from server.crud import (
     list_devices,
     save_policy,
 )
-from server.db import get_db
 from server.models import Child, DeviceStatus, Parent, WebSession
+from server.pages import DB, Sess, client_ip, csrf_failed, templates, to_login
 from server.ratelimit import RateLimiter
 from server.seed import default_policy
 
 router = APIRouter()
-templates = Jinja2Templates(directory=str(legacy.ROOT / "dashboard" / "templates"))
 
 login_limiter = RateLimiter(max_hits=20, window_sec=900)  # 20 lần / 15 phút / IP
 register_limiter = RateLimiter(max_hits=5, window_sec=3600)  # 5 tài khoản / giờ / IP
 
-DB = Annotated[Session, Depends(get_db)]
-
-
-def client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
-
-
-def current_session(request: Request, db: DB) -> WebSession | None:
-    return auth.get_session(db, request.cookies.get(auth.SESSION_COOKIE))
-
-
-Sess = Annotated[WebSession | None, Depends(current_session)]
-
-
-def to_login() -> RedirectResponse:
-    return RedirectResponse("/login", status_code=303)
-
-
-def csrf_failed() -> HTMLResponse:
-    return HTMLResponse("Phiên không hợp lệ (CSRF). Tải lại trang rồi thử lại.", status_code=403)
+NOTICES = {
+    "approved": "Đã đồng ý. Con sẽ thấy câu trả lời trong ít giây.",
+    "rejected": "Đã từ chối. Con sẽ thấy câu trả lời trong ít giây.",
+    "already_decided": "Yêu cầu này đã được trả lời trước đó.",
+    "bad_minutes": "Số phút phải từ 1 đến 240.",
+}
 
 
 def set_session_cookie(request: Request, response: Response, token: str) -> None:
@@ -158,19 +143,22 @@ def render_dashboard(request: Request, db: Session, session: WebSession, **extra
         "parent": parent,
         "csrf_token": session.csrf_token,
         "children": children,
+        "names": {item["child"].id: item["child"].name for item in children},
+        "requests": child_requests.list_for_parent(db, parent.id, state="pending"),
         "policy": legacy.load_policy(),
         "pairing": None,
         "error": None,
+        "notice": None,
         **extra,
     }
     return templates.TemplateResponse(request, "index.html", ctx)
 
 
 @router.get("/")
-def dashboard(request: Request, db: DB, session: Sess):
+def dashboard(request: Request, db: DB, session: Sess, notice: str = ""):
     if session is None:
         return to_login()
-    return render_dashboard(request, db, session)
+    return render_dashboard(request, db, session, notice=NOTICES.get(notice))
 
 
 @router.post("/children")
@@ -212,8 +200,7 @@ def web_pairing_code(
     if child is None:
         return HTMLResponse("Không tìm thấy trẻ", status_code=404)
     code, expires_at = devices.create_pairing_code(db, child, session.parent_id, client_ip(request))
-    until = expires_at.replace(tzinfo=auth.UTC).astimezone(auth.VN_TZ)
-    pairing = {"child": child, "code": code, "until": f"{until:%H:%M}"}
+    pairing = {"child": child, "code": code, "until": f"{to_vn(expires_at):%H:%M}"}
     # Hiện mã ngay trong trang (không redirect) để mã không nằm trong URL hay lịch sử
     return render_dashboard(request, db, session, pairing=pairing)
 

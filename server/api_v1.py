@@ -4,14 +4,14 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy.orm import Session
 
-from server import auth, devices, events, heartbeat, signing
+from server import auth, child_requests, devices, events, heartbeat, signing
 from server.clock import iso_utc
 from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
 from server.db import get_db
@@ -25,6 +25,7 @@ enroll_limiter = RateLimiter(max_hits=10, window_sec=600)
 refresh_limiter = RateLimiter(max_hits=30, window_sec=600)
 # Đồng bộ của agent, tính theo thiết bị: bình thường khoảng 60 lần / 10 phút
 events_limiter = RateLimiter(max_hits=120, window_sec=600)
+requests_limiter = RateLimiter(max_hits=120, window_sec=600)
 
 
 class ApiError(Exception):
@@ -268,3 +269,81 @@ def post_events(body: EventBatchIn, db: DB, device: CurrentDevice):
     if not events_limiter.hit(device.id):
         raise ApiError(429, "rate_limited", "Gửi quá nhanh, thử lại sau")
     return events.ingest(db, device, body.events)
+
+
+# ---------- Yêu cầu của trẻ (phía agent và phụ huynh) ----------
+
+Text300 = StringConstraints(strip_whitespace=True, max_length=child_requests.TEXT_MAX)
+
+
+class ChildRequestIn(BaseModel):
+    id: UUID
+    kind: Literal["extra_time", "false_block"]
+    minutes: int | None = Field(default=None, ge=1, le=heartbeat.ADD_MINUTES_MAX)
+    subject: str | None = Field(default=None, max_length=events.SUBJECT_MAX)
+    reason: Annotated[str, Text300, Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def check_minutes(self):
+        if (self.kind == "extra_time") != (self.minutes is not None):
+            raise ValueError("minutes chỉ đi với extra_time")
+        return self
+
+
+class ChildRequestSyncIn(BaseModel):
+    requests: list[ChildRequestIn] = Field(max_length=child_requests.SYNC_MAX)
+
+
+@router.post("/child-requests/sync")
+def sync_child_requests(body: ChildRequestSyncIn, db: DB, device: CurrentDevice):
+    if not requests_limiter.hit(device.id):
+        raise ApiError(429, "rate_limited", "Gửi quá nhanh, thử lại sau")
+    items = [item.model_dump() for item in body.requests]
+    return {"responses": child_requests.sync(db, device, items)}
+
+
+@router.get("/child-requests")
+def get_child_requests(
+    db: DB,
+    parent: CurrentParent,
+    state: Literal["pending", "approved", "rejected"] | None = None,
+    before: Annotated[str | None, Query(max_length=24)] = None,
+):
+    cursor = child_requests.parse_request_id(before) if before else None
+    if before and cursor is None:
+        raise ApiError(422, "invalid_request", "before phải là request_id")
+    rows = child_requests.list_for_parent(db, parent.id, state=state, before=cursor)
+    for row in rows:
+        for column in ("created_at", "decided_at"):
+            row[column] = iso_utc(row[column]) if row[column] else None
+    more = len(rows) == child_requests.PAGE_SIZE
+    return {"requests": rows, "next_before": rows[-1]["request_id"] if more else None}
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["approve", "reject"]
+    minutes: int | None = Field(default=None, ge=1, le=heartbeat.ADD_MINUTES_MAX)
+    message: Annotated[str, Text300] = ""
+
+
+@router.post("/child-requests/{request_id}/decision")
+def decide_child_request(
+    request_id: str, body: DecisionIn, request: Request, db: DB, parent: CurrentParent
+):
+    try:
+        row = child_requests.decide(
+            db,
+            parent.id,
+            request_id,
+            approve=body.decision == "approve",
+            minutes=body.minutes,
+            message=body.message,
+            ip=client_ip(request),
+        )
+    except child_requests.NotFound:
+        raise ApiError(404, "not_found", "Không tìm thấy yêu cầu") from None
+    except child_requests.AlreadyDecided:
+        raise ApiError(409, "already_decided", "Yêu cầu này đã được trả lời") from None
+    except ValueError as e:
+        raise ApiError(422, "invalid_request", str(e)) from None
+    return {"request_id": request_id, "state": row.state}

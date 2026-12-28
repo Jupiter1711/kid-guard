@@ -363,6 +363,87 @@ Mỗi phần tử của `rejected` có dạng `{"event_id": "...", "reason": "ba
 
 ---
 
+## 4c. Yêu cầu của trẻ (NT3)
+
+### `POST /api/v1/child-requests/sync` (Bearer)
+
+Một đường dẫn cho cả hai việc: gửi yêu cầu mới và hỏi kết quả yêu cầu cũ. Agent gửi **mọi yêu cầu còn chờ**, tối đa 20.
+
+Gửi:
+```json
+{
+  "requests": [
+    {
+      "id": "c4b0a6b2-7f6d-4c0e-9f57-5a1e0c3d2b03",
+      "kind": "extra_time",
+      "minutes": 15,
+      "subject": null,
+      "reason": "Em làm nốt bài tập"
+    }
+  ]
+}
+```
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `id` | UUID | Agent tạo, giữ nguyên khi gửi lại |
+| `kind` | `extra_time \| false_block` | Xin thêm giờ / báo chặn nhầm |
+| `minutes` | int 1–240 hoặc `null` | Bắt buộc với `extra_time`, phải là `null` với `false_block` |
+| `subject` | str hoặc `null` | Tên ứng dụng hoặc tên miền cấp hai bị chặn. Không bắt buộc, chỉ dùng cho `false_block`. Gửi cả URL thì server bỏ, lưu `null` |
+| `reason` | str 1–300 ký tự | Lời của trẻ |
+
+Trả `200`, mỗi yêu cầu trong lô có đúng một phản hồi:
+```json
+{
+  "responses": [
+    {
+      "id": "c4b0a6b2-7f6d-4c0e-9f57-5a1e0c3d2b03",
+      "state": "approved",
+      "message": "Bố mẹ cho em thêm 15 phút."
+    }
+  ]
+}
+```
+
+- `state` ∈ `pending | approved | rejected`. `message` ≤ 300 ký tự, đang chờ thì là chuỗi rỗng.
+- Lần đầu thấy một `id`, server tạo yêu cầu và ghi sự kiện `unlock_request` (`subject` lấy từ yêu cầu). Gửi lại cùng `id` thì chỉ trả trạng thái, **không** sửa nội dung cũ.
+- **Hết ngày:** `extra_time` chưa được trả lời khi sang ngày mới (giờ VN) thì server chuyển thành `rejected`, kèm lời nhắn mời em gửi lại. Nhờ vậy yêu cầu nào cũng có phản hồi và hàng đợi 20 chỗ không bị kẹt.
+- `reason` và `message` là chữ tự do nên mã hóa AES-GCM khi lưu (F5) và phải có trong PRIVACY.md.
+- Lỗi: `401` (như mục 3), `422 invalid_request`, `429 rate_limited` (quá 120 lần / 10 phút / thiết bị).
+
+### `GET /api/v1/child-requests?state=pending` — phụ huynh xem (cần đăng nhập)
+
+Trả `200`: `{"requests": [...], "next_before": "req_12"}`, mới nhất trước, tối đa 50. Còn trang sau thì gọi tiếp với `&before=req_12`; hết thì `next_before` là `null`. Mỗi phần tử:
+```json
+{
+  "request_id": "req_31",
+  "child_id": 1,
+  "device_id": "dev_3f9a...",
+  "kind": "extra_time",
+  "minutes": 15,
+  "granted_minutes": null,
+  "subject": null,
+  "reason": "Em làm nốt bài tập",
+  "state": "pending",
+  "message": "",
+  "created_at": "2026-12-28T12:35:00Z",
+  "decided_at": null
+}
+```
+Chỉ trả yêu cầu của con mình, lọc ngay trong câu truy vấn (chống IDOR). Bỏ `state` thì lấy tất cả.
+
+### `POST /api/v1/child-requests/{request_id}/decision` — phụ huynh trả lời (cần đăng nhập)
+
+Gửi: `{"decision": "approve", "minutes": 10, "message": "Xong bài rồi nghỉ nhé"}` hoặc `{"decision": "reject", "message": "Mai chơi tiếp con nhé"}`.
+Trả `200`: `{"request_id": "req_31", "state": "approved"}`.
+
+- `minutes` (1–240) chỉ dùng khi duyệt `extra_time`; bỏ trống thì lấy số phút trẻ xin. `message` không bắt buộc, bỏ trống thì server điền câu mặc định.
+- Duyệt `extra_time`: trong **cùng một giao dịch**, server đổi trạng thái, tạo lệnh `add_minutes` cho máy đã gửi yêu cầu, ghi `override_granted` và audit log. Giờ được cộng nhờ **lệnh**; `approved` chỉ để hiển thị, agent không tự cộng.
+- Duyệt `false_block`: server **không** tự sửa luật. Dashboard mở trang cấu hình để phụ huynh sửa rồi mới bấm duyệt, nên mọi thay đổi luật vẫn đi qua một chỗ có version và audit.
+- Lỗi: `404 not_found` (không phải của con mình), `409 already_decided`, `422 invalid_request`.
+
+---
+
 ## 4g. Việc cần chốt và cần sửa ở agent
 
 **Khác với bản dự kiến trong README nhánh `feature/tray-recovery`:**
@@ -376,6 +457,8 @@ Mỗi phần tử của `rejected` có dạng `{"event_id": "...", "reason": "ba
 | `ts` lấy từ giờ Windows | Giờ tin cậy | Lùi đồng hồ sẽ làm sai cả báo cáo |
 | Chỉ xóa id trong `accepted_ids` | Xóa cả `rejected` | 50 sự kiện lỗi ở đầu hàng đợi sẽ chặn mọi sự kiện phía sau |
 | Chưa gửi `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning` | Có | Thiếu thì không có top 10 và số lần bị chặn |
+
+`/child-requests/sync` giữ nguyên như agent đang gửi; `subject` là trường mới, không bắt buộc.
 
 **Cần cả nhóm chốt:**
 
@@ -412,3 +495,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 07/12 — heartbeat chạy thật: ràng buộc trường, lệnh hết hạn sau 24 giờ, thêm `POST /api/v1/devices/{id}/commands` (Thắng).
 - 07/12 — đăng nhập phụ huynh F5 (mục 2b): bỏ chế độ tạm `OGK_DEV_PARENT_EMAIL`, thêm cookie phiên, CSRF, `GET /api/v1/me` (Thắng).
 - 28/12 — sự kiện theo lô (4b) chạy thật, việc agent cần sửa ở mục 4g (Thắng).
+- 28/12 — yêu cầu của trẻ (4c) chạy thật (Thắng).
