@@ -1,10 +1,33 @@
-# Sử dụng AI trong Sprint 3
+# Khai báo sử dụng AI
+
+## Hồ Trần Quốc Thắng — Server và dashboard
+
+Công cụ: Claude Code (Anthropic), chạy ngay trong thư mục repo.
+
+- **Sprint 1** (CI, database, đăng nhập, ghép đôi, ký luật, heartbeat): hỏi Claude Code cách tạo nhánh và nhờ giải thích các tệp của bản khung. **[Thắng điền: phần code Sprint 1 tự viết hay có dùng công cụ AI nào khác]**
+- **Sprint 2 và 3, code server và dashboard:** Claude Code viết phần lớn code và kiểm thử theo từng task tôi giao: nhận sự kiện theo lô, duyệt yêu cầu của trẻ, WebSocket, trang luật, báo cáo, TLS, xóa dữ liệu, migration, vai trò admin, CSV, TOTP, gợi ý nghỉ mắt. Mỗi task một nhánh. Tôi chọn thứ tự làm, tự commit, push, mở PR và merge.
+- **Tài liệu:** Claude Code soạn `API.md`, `PRIVACY.md`, `PRIVACY_CHO_TRE.md` và bản nháp báo cáo phần server, gồm cả sơ đồ và ảnh chụp dashboard.
+- **Review PR:** Claude Code đọc diff, chạy thử PR của Minh và Thịnh rồi soạn nhận xét. Tôi quyết định merge hay yêu cầu sửa. Hai lỗi còn lại của PR phần DNS do Claude Code sửa theo yêu cầu của tôi: ghi tên miền bị chặn khi trẻ chưa đăng nhập, và gói UDP quá lớn làm dừng DNS.
+
+Đã kiểm chứng:
+
+- CI chạy ruff và pytest trên từng PR. Năm kịch bản tích hợp chạy với server thật và agent giả (`tests/test_integration.py`).
+- Chạy mã agent trên `main` với server thật trên cùng laptop, phiên Windows giả lập, để đo lệnh khẩn và thử xóa dữ liệu.
+- Với lỗi lệnh xóa dữ liệu và hai lỗi DNS, chạy kiểm thử mới trên code cũ để chắc là kiểm thử bắt được lỗi.
+- **[Thắng điền: những phần tự mở lên thử, tự đọc lại code]**
+
+AI đã làm sai và cách phát hiện:
+
+- Bản đầu của lệnh `wipe_data` hết hạn sau 24 giờ như lệnh khóa, nên máy tắt lâu hơn thì không xóa dữ liệu. Lỗi lộ ra khi chạy agent của Minh với server, đã sửa và thêm kiểm thử.
+- Một kiểm thử cho phần DNS xem nhầm ngày nên lúc nào cũng đạt. Đã sửa, rồi bỏ thử từng điều kiện trong code để chắc là kiểm thử báo lỗi.
+
+Chưa kiểm chứng: lệnh khẩn với agent cài trên máy ảo, và đăng nhập hai bước với điện thoại thật.
 
 ## Ngô Quang Minh — Windows Agent
 
 - Codex hỗ trợ đối chiếu bảng công việc với Git, triển khai sự kiện ứng dụng, ghim chứng chỉ TLS, phân biệt card bị vô hiệu hóa với mất kết nối, viết kiểm thử và hướng dẫn đo M5/M6.
 - Antigravity (`agy -p`) đọc diff. Lần đầu phát hiện bỏ sót ứng dụng khi policy thiếu mục `apps` và ghi sai cặp đóng/mở lúc đổi luật. Đã sửa và bổ sung kiểm thử hồi quy.
-- Kiểm tra bằng Ruff và pytest, gồm TLS localhost đổi chứng chỉ, SQLite tạm, mô phỏng phiên trẻ, trạng thái thiết bị mạng và thời gian monotonic. Thử nghiệm Windows cần ghi kết quả riêng trong [M5 và M6](docs/M5-M6-Windows-Agent.md).
+- Kiểm tra bằng Ruff và pytest, gồm TLS localhost đổi chứng chỉ, SQLite tạm, mô phỏng phiên trẻ, trạng thái thiết bị mạng và thời gian monotonic. Thử nghiệm Windows cần ghi kết quả riêng trong [M5 và M6](M5-M6-Windows-Agent.md).
 - Các quyết định của nhóm gồm dùng luật đã lưu khi mất mạng, mốc cảnh báo 7 ngày và ngắt phiên khi card mạng bị vô hiệu hóa. Cần kiểm chứng trên máy Windows cách WMI báo trạng thái của từng loại card.
 - Khi đo M5, Codex phát hiện WTS trả 0. Antigravity chỉ ra nguy cơ giả thời gian nghỉ qua IPC. Bản sửa đo trực tiếp trong phiên trẻ và đã được thử với ngưỡng nghỉ 6 giây trên Windows 11.
 - Codex hỗ trợ nhận lệnh qua WebSocket và đo từ thao tác trên dashboard đến xác nhận của Agent. Đã thử bằng server thật trên localhost với phiên Windows mô phỏng, kiểm tra cả trường hợp đổi chứng chỉ TLS.
