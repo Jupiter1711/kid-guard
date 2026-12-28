@@ -258,7 +258,7 @@ Trả `200`:
 - `policy_version` khác bản agent đang có → agent gọi `GET /api/v1/policy`.
 - `commands[].type` ∈ `lock_now | unlock | add_minutes | wipe_data` (`wipe_data`: xem 4b). Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
 - Agent có thể nhận lại một lệnh đã làm (nếu heartbeat chứa ack bị mất), nên agent phải **nhớ `id` đã làm** để không cộng giờ hai lần.
-- Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua).
+- Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua). Hiện quy tắc này áp cả cho `wipe_data`: máy tắt quá 24 giờ thì không nhận được lệnh xóa.
 - Không có policy nào cho trẻ thì `policy_version` = 0.
 - Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `422 invalid_request`.
 - Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây (mục 4d); heartbeat vẫn là đường dự phòng.
@@ -280,8 +280,8 @@ Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `404 not_fo
 
 ---
 
-> **Từ mục 4b trở đi: server đã chạy từ 28/12, agent chưa theo (việc cần sửa ở mục 4g, chờ Minh duyệt).**
-> Agent làm xong thì xóa dòng này và mục 4g.
+> **Từ mục 4b trở đi: server và agent trên `main` đã chạy, trừ những việc ở mục 4g.**
+> Làm xong việc nào thì xóa dòng đó ở mục 4g.
 
 ## 4b. Sự kiện theo lô (F3, D8)
 
@@ -482,7 +482,7 @@ Server chỉ gửi một loại tin, **cùng dạng với phản hồi heartbeat
 
 - Token chỉ kiểm lúc bắt tay, nên access token hết hạn hay được đổi thì kết nối đang mở vẫn dùng tiếp. Phụ huynh gỡ thiết bị thì server đóng ngay bằng `4401 revoked`.
 - Danh sách kết nối giữ trong bộ nhớ → server chạy **1 tiến trình** (`--workers 1`), giống rate limit hiện nay.
-- Agent cần thêm một thư viện WebSocket (server dùng `websockets`). Kết nối này cũng phải ghim chứng chỉ như HTTPS.
+- Hai phía đều dùng thư viện `websockets`. Kết nối này ghim chứng chỉ như HTTPS.
 - **Đo cho M4:** `acked_at - created_at` của từng lệnh, tối thiểu 30 mẫu, trên máy ảo có agent thật.
 
 ---
@@ -509,27 +509,17 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 
 ---
 
-## 4g. Việc cần chốt và cần sửa ở agent
+## 4g. Phần còn lại ở agent
 
-**Khác với bản dự kiến trong README nhánh `feature/tray-recovery`:**
-
-| Agent đang gửi | Hợp đồng này | Lý do |
+| Việc | Người làm | Hiện tại trên `main` |
 | --- | --- | --- |
-| `kind`, `occurred_at` | `type`, `ts` | Đúng tên trường của đề |
-| `detail` (object tự do) | `subject`, `duration_sec`, `value` | Object tự do dễ lọt dữ liệu ngoài phạm vi NT2 |
-| `session_blocked` | `locked` | Đúng 9 loại của đề |
-| `clock_changed` kèm `expected` | `clock_changed` kèm `value` là số giây lệch | Phụ huynh đọc được ngay lệch bao nhiêu |
-| `ts` lấy từ giờ Windows | Giờ tin cậy | Lùi đồng hồ sẽ làm sai cả báo cáo |
-| Chỉ xóa id trong `accepted_ids` | Xóa cả `rejected` | 50 sự kiện lỗi ở đầu hàng đợi sẽ chặn mọi sự kiện phía sau |
-| Chưa gửi `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning` | Có | Thiếu thì không có top 10 và số lần bị chặn |
+| Gửi `domain_query`, `blocked_domain` (4b) | Thịnh | Chưa có gì gửi, nên top 10 tên miền chưa có số liệu thật |
+| Gửi `policy_version` trong từng sự kiện (4b) | Minh | Agent chưa gửi, nên cột `events.policy_id` để trống |
+| Gọi `POST /child-view` (4e) | Minh | Khay chỉ hiện hộp thoại trên máy, chưa mở trang của trẻ |
+| Ghim bằng `cafile` (4f) | Minh | Agent so đúng chứng chỉ, nhưng còn đòi Windows tin nó. Chứng chỉ tự ký phải nạp vào Trusted Root của máy trẻ thì mới kết nối được |
+| Gửi `uninstalled` (4b) | Minh | Chưa có gì gửi |
 
-`/child-requests/sync` giữ nguyên như agent đang gửi; `subject` là trường mới, không bắt buộc.
-
-**Cần cả nhóm chốt:**
-
-1. **Ghi ứng dụng được phép đã mở?** README của agent chọn không lưu, nhưng đề bắt buộc có top 10 ứng dụng. Đề xuất: ghi `app_start` / `app_stop` như bảng 4b, đồng thời sửa màn hình "Ứng dụng này ghi nhận gì về em" và PRIVACY.md cho khớp.
-2. **Tray hỏng thì có dừng heartbeat không?** Hiện D7 dừng cả heartbeat, nên `lock_now`, `unlock`, `add_minutes` không tới được máy, mà tray chạy bằng quyền của trẻ nên trẻ tự tắt được. Đề xuất: chỉ dừng gửi sự kiện hoạt động; heartbeat và WebSocket vẫn chạy, `used_sec_today` gửi số đang có.
-3. **Lệnh `wipe_data`** (mục 4b): server đã gửi, agent hiện bỏ qua vì chưa biết loại này. Minh thêm vào `apply_commands`.
+**Cần cả nhóm chốt:** tray hỏng thì có dừng heartbeat không? Hiện D7 dừng heartbeat, còn WebSocket vẫn chạy. Lệnh khẩn vì vậy vẫn tới máy, nhưng chưa được xác nhận cho tới khi tray chạy lại, và số phút trên báo cáo đứng yên. Tray chạy bằng quyền của trẻ nên trẻ tự tắt được. Đề xuất: chỉ dừng gửi sự kiện hoạt động, heartbeat vẫn chạy và gửi `used_sec_today` đang có.
 
 ---
 
@@ -567,3 +557,4 @@ Khi agent và DNS proxy đã chuyển sang heartbeat + `GET /api/v1/policy` (Spr
 - 28/12 — trang cho trẻ xem (4e) chạy thật (Thắng).
 - 28/12 — TLS (4f), xóa dữ liệu quá 90 ngày, lệnh `wipe_data` (Thắng).
 - 28/12 — đăng nhập hai bước cho phụ huynh (2b). API của agent không đổi (Thắng).
+- 29/12 — agent đã mở WebSocket và làm `wipe_data`; viết lại mục 4g theo `main`. API không đổi (Thắng).
