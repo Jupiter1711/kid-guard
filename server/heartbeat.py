@@ -4,17 +4,19 @@ Agent gửi trạng thái → server ghi lại, trả giờ server, policy_versi
 chưa được xác nhận. Lệnh được gửi lại ở mỗi heartbeat cho tới khi agent báo đã làm (ack).
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from server import events
+from server.clock import iso_utc, to_naive_utc
 from server.crud import latest_policy
 from server.devices import HEARTBEAT_SEC
 from server.models import AuditLog, Command, Device, DeviceStatus, utcnow
 
 COMMAND_TTL = timedelta(hours=24)  # lệnh quá 24 giờ chưa làm thì bỏ, tránh "khóa ngay" từ hôm qua
-COMMAND_TYPES = {"lock_now", "unlock", "add_minutes"}
+OVERRIDE_TYPES = {"unlock", "add_minutes"}
 ADD_MINUTES_MAX = 240
 
 
@@ -29,12 +31,6 @@ def _parse_command_ids(ids: list[str]) -> list[int]:
         if prefix == "cmd" and num.isdigit():
             out.append(int(num))
     return out
-
-
-def to_naive_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(UTC).replace(tzinfo=None)
-    return dt
 
 
 def process_heartbeat(
@@ -84,14 +80,14 @@ def process_heartbeat(
     db.commit()
 
     return {
-        "server_time": now.replace(microsecond=0).isoformat() + "Z",
+        "server_time": iso_utc(now),
         "policy_version": policy.version if policy else 0,
         "commands": [
             {
                 "id": command_id(c),
                 "type": c.type,
                 "value": c.value,
-                "created_at": c.created_at.replace(microsecond=0).isoformat() + "Z",
+                "created_at": iso_utc(c.created_at),
             }
             for c in pending
         ],
@@ -114,5 +110,7 @@ def enqueue_command(
             new_value=f"{device.id} value={value}",
         )
     )
+    if cmd_type in OVERRIDE_TYPES:
+        events.record(db, device, "override_granted")
     db.commit()
     return cmd

@@ -9,13 +9,14 @@
 import hmac
 import re
 import secrets
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from server.clock import VN_TZ
 from server.models import AuditLog, Parent, WebSession, utcnow
 from server.security import new_token, sha256_hex
 
@@ -25,7 +26,6 @@ MAX_FAILED_LOGINS = 5
 LOCKOUT = timedelta(minutes=15)
 SESSION_TTL = timedelta(hours=12)
 SESSION_COOKIE = "ogk_session"
-VN_TZ = timezone(timedelta(hours=7))  # không dùng zoneinfo: Windows thiếu dữ liệu múi giờ
 
 ph = PasswordHasher()  # mặc định là Argon2id
 # Băm giả để người dùng email không tồn tại cũng mất thời gian như email có thật

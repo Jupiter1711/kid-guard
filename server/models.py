@@ -8,7 +8,7 @@ Quy ước:
 import json
 from datetime import UTC, datetime
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from server.db import Base
@@ -166,3 +166,45 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(40))  # vd: policy.update, device.revoke
     old_value: Mapped[str | None] = mapped_column(Text)
     new_value: Mapped[str | None] = mapped_column(Text)
+
+
+class Event(Base):
+    """Sự kiện hoạt động, đúng 7 trường của đề (F3); id chỉ là khóa chính."""
+
+    __tablename__ = "events"
+    __table_args__ = (Index("ix_events_child_ts", "child_id", "ts"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime]
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(20))
+    subject: Mapped[str | None] = mapped_column(String(253))
+    duration_sec: Mapped[int | None]
+    policy_id: Mapped[int | None] = mapped_column(ForeignKey("policies.id", ondelete="SET NULL"))
+
+
+class EventReceipt(Base):
+    """Khóa chống trùng: id ngẫu nhiên đã nhận từ từng máy, tách khỏi 7 trường của sự kiện."""
+
+    __tablename__ = "event_receipts"
+
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+
+
+class DeviceSecurityLog(Base):
+    """Sự kiện an ninh của máy (D8): clock_changed | tray_failure | uninstalled."""
+
+    __tablename__ = "device_security_log"
+    __table_args__ = (Index("ix_security_child_ts", "child_id", "ts"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime]
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(20))
+    value: Mapped[int | None]
