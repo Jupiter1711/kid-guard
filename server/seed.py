@@ -52,8 +52,8 @@ def seed():
             return
         parent = Parent(email=DEMO_EMAIL, password_hash=PasswordHasher().hash(DEMO_PASSWORD))
         parent.children = [
-            Child(name="Bé An", birth_year=2017),
-            Child(name="Bé Bình", birth_year=2019),
+            Child(name="Bé An"),
+            Child(name="Bé Bình"),
         ]
         db.add(parent)
         db.commit()

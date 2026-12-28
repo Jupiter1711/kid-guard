@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from server.crud import save_policy
-from server.models import AuditLog, Command, Device, DeviceStatus
+from server.models import AuditLog, Command, DailyUsage, DeviceStatus
 from server.seed import default_policy
 from tests.conftest import login_as
 
@@ -68,9 +68,8 @@ def test_heartbeat_saves_status_and_clock_skew(client, db, two_families):
     db.expire_all()
     status = db.get(DeviceStatus, dev["device_id"])
     assert status.state == "locked"
-    assert status.used_sec_today == 1234
     assert -3 * 3600 - 60 < status.clock_skew_sec < -3 * 3600 + 60
-    assert db.get(Device, dev["device_id"]).last_seen_at is not None
+    assert db.query(DailyUsage).one().used_sec == 1234
 
 
 def test_command_delivered_until_acked(client, db, two_families):

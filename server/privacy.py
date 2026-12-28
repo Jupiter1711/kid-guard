@@ -50,6 +50,8 @@ def purge_expired(db: Session, now: datetime | None = None) -> int:
         delete(DailyUsage).where(DailyUsage.day < vn_day(cutoff)),
         delete(AuditLog).where(AuditLog.ts < cutoff),
         delete(Command).where(Command.created_at < cutoff),
+        delete(DeviceStatus).where(DeviceStatus.updated_at < cutoff),
+        delete(Device).where(Device.revoked_at < cutoff),
         delete(DeviceToken).where(DeviceToken.expires_at < cutoff),
         delete(WebSession).where(WebSession.expires_at < now),
         delete(PairingCode).where(PairingCode.expires_at < now),

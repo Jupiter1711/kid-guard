@@ -73,11 +73,9 @@ def process_heartbeat(
     acked_commands: list[str],
 ) -> dict:
     now = utcnow()
-    device.last_seen_at = now
 
     status = db.get(DeviceStatus, device.id) or DeviceStatus(device_id=device.id)
     status.state = state
-    status.used_sec_today = used_sec_today
     status.policy_version = policy_version
     status.clock_skew_sec = int((to_naive_utc(agent_time) - now).total_seconds())
     status.updated_at = now
