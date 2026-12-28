@@ -32,6 +32,7 @@ else:
     import dns_proxy
 
 DEFAULT_PUBKEY_FILE = Path(__file__).resolve().with_name("server_pub.pem")
+DEFAULT_WATCHDOG_SECONDS = 30.0
 _ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 # Hằng số toán học đường cong Twisted Edwards Ed25519 (IETF RFC 8032 mục 5.1)
@@ -275,6 +276,7 @@ class HeartbeatPolicySync:
         self.next_heartbeat_sec: int = 60
         self.revoked: bool = False
         self._verified_version: int | None = None
+        self._verified_child_id: int | None = None
 
     def _get_public_key_pem(self) -> str | None:
         if self._inline_pubkey_pem:
@@ -391,17 +393,24 @@ class HeartbeatPolicySync:
             dns_proxy.log("missing server_pub.pem; cannot verify /api/v1/policy")
             return False
 
+        child_id = int(creds["child_id"])
+        baseline = (
+            self._verified_version
+            if self._verified_child_id is not None and self._verified_child_id == child_id
+            else None
+        )
         verdict, verified_policy = verify_signed_policy_envelope(
             envelope,
             public_key_pem=pubkey_pem,
-            expected_child_id=int(creds["child_id"]),
-            current_version=self._verified_version,
+            expected_child_id=child_id,
+            current_version=baseline,
         )
         if verdict == "accept" and verified_policy is not None:
             applied = dns_proxy.apply_policy(
                 verified_policy, persist=True, cache_path=self.cache_path, force=True
             )
             if applied:
+                self._verified_child_id = child_id
                 self._verified_version = verified_policy["version"]
             return applied
         if verdict != "unchanged":
@@ -434,6 +443,7 @@ class DNSProxyRuntime:
         sync_mode: str = "auto",
         heartbeat_sync: HeartbeatPolicySync | None = None,
         manage_os_protection: bool = False,
+        watchdog_interval_sec: float = DEFAULT_WATCHDOG_SECONDS,
     ) -> None:
         self.dns_port = dns_proxy.DNS_PORT if dns_port is None else dns_port
         self.sinkhole_ip = dns_proxy.SINKHOLE if sinkhole_ip is None else sinkhole_ip
@@ -446,6 +456,7 @@ class DNSProxyRuntime:
         self.sync_mode = sync_mode
         self.heartbeat_sync = heartbeat_sync or HeartbeatPolicySync(cache_path=cache_path)
         self.manage_os_protection = manage_os_protection
+        self.watchdog_interval_sec = max(0.01, float(watchdog_interval_sec))
 
         self.stop_event = threading.Event()
         self.sockets: list[socket.socket] = []
@@ -454,6 +465,7 @@ class DNSProxyRuntime:
         self._started = False
         self._os_protection_enabled = False
         self._verified_version: int | None = None
+        self._verified_child_id: int | None = None
 
     def apply_signed_envelope(
         self,
@@ -462,18 +474,51 @@ class DNSProxyRuntime:
         public_key_pem: str,
         expected_child_id: int | None = None,
     ) -> tuple[str, bool]:
-        """Điểm nối trực tiếp cho Agent Service của Minh truyền gói policy đã ký sang DNS Proxy."""
+        """Điểm nối trực tiếp cho Agent Service của Minh truyền gói policy đã ký sang DNS Proxy.
+
+        Chỉ so sánh chống hạ cấp `version` khi cùng `child_id`. Nếu cache cũ không rõ của bé nào
+        (`policy_child_id is None`) hoặc thiết bị vừa ghép sang bé khác, bỏ qua `version` cũ để
+        tránh kẹt vĩnh viễn ở luật cũ.
+        """
+        raw_policy = envelope.get("policy") if isinstance(envelope, dict) else None
+        raw_cid = raw_policy.get("child_id") if isinstance(raw_policy, dict) else None
+        target_child_id = (
+            expected_child_id
+            if expected_child_id is not None
+            else (raw_cid if type(raw_cid) is int else None)
+        )
+
+        same_verified_child = (
+            target_child_id is not None
+            and self._verified_child_id is not None
+            and self._verified_child_id == target_child_id
+        )
+        if same_verified_child:
+            baseline: int | None = self._verified_version
+        elif (
+            target_child_id is not None
+            and dns_proxy.policy_child_id is not None
+            and dns_proxy.policy_child_id == target_child_id
+        ):
+            baseline = dns_proxy.policy_version
+        else:
+            baseline = None
+
         verdict, policy = verify_signed_policy_envelope(
             envelope,
             public_key_pem=public_key_pem,
             expected_child_id=expected_child_id,
-            current_version=self._verified_version,
+            current_version=baseline,
         )
-        if verdict == "accept" and policy is not None:
+        if policy is not None and (
+            verdict == "accept" or (verdict == "unchanged" and not same_verified_child)
+        ):
             applied = dns_proxy.apply_policy(
                 policy, persist=True, cache_path=self.cache_path, force=True
             )
             if applied:
+                cid = policy.get("child_id")
+                self._verified_child_id = cid if type(cid) is int else target_child_id
                 self._verified_version = policy["version"]
                 return "accept", True
         return verdict, False
@@ -530,9 +575,16 @@ class DNSProxyRuntime:
                             dns_proxy.log(
                                 f"cannot reach legacy /policy ({error}), keeping last policy"
                             )
-            if self._os_protection_enabled:
-                dns_guard.ensure_loopback_dns()
             self.stop_event.wait(wait_sec)
+
+    def _watchdog_loop(self) -> None:
+        """Luồng riêng canh gác khôi phục DNS Loopback (chạy cả khi sync_mode='external')."""
+        while not self.stop_event.wait(self.watchdog_interval_sec):
+            if self._os_protection_enabled:
+                try:
+                    dns_guard.ensure_loopback_dns()
+                except Exception as error:
+                    dns_proxy.log(f"DNS watchdog error ({error})")
 
     def _cleanup(self) -> None:
         self.stop_event.set()
@@ -610,7 +662,12 @@ class DNSProxyRuntime:
                     status.get("dns") or status.get("firewall") or status.get("browser_doh_policy")
                 )
                 if not status.get("dns"):
-                    dns_proxy.log(f"OS DNS loopback protection incomplete: {status}")
+                    raise OSError(f"OS DNS loopback protection failed: {status}")
+                watchdog_thread = threading.Thread(
+                    target=self._watchdog_loop, name="ogk-dns-watchdog", daemon=True
+                )
+                watchdog_thread.start()
+                self._threads.append(watchdog_thread)
 
             if self.sync_mode != "external":
                 sync_thread = threading.Thread(

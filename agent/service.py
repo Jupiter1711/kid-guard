@@ -27,6 +27,7 @@ if __package__:
     from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
     from .recovery import TrayWatch
+    from .session_idle import SessionIdle
 else:
     import device as device_mod
     import dns_proxy
@@ -37,6 +38,7 @@ else:
     from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
     from recovery import TrayWatch
+    from session_idle import SessionIdle
 
     from agent import Controller, load_state
 
@@ -84,7 +86,7 @@ def active_child():
             or info.domain.casefold() != os.environ["COMPUTERNAME"].casefold()
         ):
             return None
-        idle = max(0, info.current - (info.last_input or info.logon)) / 10_000_000
+        idle = max(0, info.current - info.last_input) / 10_000_000 if info.last_input else None
         return session, idle
     finally:
         api.WTSFreeMemory(buf)
@@ -113,8 +115,12 @@ def update_apps(started, running, now, writes, *, ended_at=None):
 
 def monitor_apps(controller, writes, device):
     started = {}
+    generation = writes.generation
     last_tick = last_time = None
     while not controller.stop.wait(1):
+        if generation != writes.generation:
+            generation = writes.generation
+            started.clear()
         child = active_child()
         policy = controller.policy
         apps = policy.get("apps")
@@ -133,33 +139,50 @@ def monitor_apps(controller, writes, device):
                 )
 
             for name, message in enforce(child[0], rules, current, running):
-                if not controller.paused.is_set():
-                    writes.blocks.append((controller.day, message))
-                    if collecting:
-                        writes.event("blocked_app", {"name": name})
-                controller.app_notice = (time.monotonic() + 6, message)
+                with writes.activity_lock:
+                    if generation != writes.generation:
+                        continue
+                    if not controller.paused.is_set():
+                        writes.blocks.append((controller.day, message))
+                        if collecting:
+                            writes.event("blocked_app", {"name": name})
+                    controller.app_notice = (time.monotonic() + 6, message)
             if controller.policy is not policy and not controller.paused.is_set():
                 continue
             idle_limit = controller.time_policy.idle_limit_seconds
-            if running is not None and (not current() or (idle_limit and child[1] >= idle_limit)):
+            idle = (
+                child[1] >= idle_limit
+                if child[1] is not None
+                else controller.idle_session == child[0]
+            )
+            if running is not None and (not current() or (idle_limit and idle)):
                 running = set()
-        if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
-            started.clear()
-        else:
-            tick = time.monotonic()
-            now = writes.event_time
-            # End the previous interval before sleep or midnight, on its own report day.
-            if (
-                started
-                and last_time
-                and now
-                and (tick - last_tick > 5 or last_time.date() != now.date())
-            ):
-                update_apps(started, set(), last_tick, writes, ended_at=last_time)
-            last_tick, last_time = tick, now
-            update_apps(started, running, tick, writes)
-    if started and not controller.paused.is_set() and not device.tokens.get("revoked"):
-        update_apps(started, set(), time.monotonic(), writes)
+        with writes.activity_lock:
+            if generation != writes.generation:
+                continue
+            if running is None or controller.paused.is_set() or device.tokens.get("revoked"):
+                started.clear()
+            else:
+                tick = time.monotonic()
+                now = writes.event_time
+                # End the previous interval before sleep or midnight, on its own report day.
+                if (
+                    started
+                    and last_time
+                    and now
+                    and (tick - last_tick > 5 or last_time.date() != now.date())
+                ):
+                    update_apps(started, set(), last_tick, writes, ended_at=last_time)
+                last_tick, last_time = tick, now
+                update_apps(started, running, tick, writes)
+    with writes.activity_lock:
+        if (
+            generation == writes.generation
+            and started
+            and not controller.paused.is_set()
+            and not device.tokens.get("revoked")
+        ):
+            update_apps(started, set(), time.monotonic(), writes)
 
 
 def restart_tray():
@@ -182,6 +205,9 @@ class PendingWrites:
 
     def __init__(self, store):
         self.store = store
+        self.activity_lock = threading.Lock()
+        self.generation = 0
+        self.wiping = False
         self.events = deque()
         self.event_time = None
         self.blocks = deque()
@@ -191,8 +217,19 @@ class PendingWrites:
     def event(self, kind, detail, *, when=None):
         self.events.append(self.store.make_event(kind, detail, when or self.event_time))
 
+    def discard_activity(self):
+        with self.activity_lock:
+            self.generation += 1
+            self.events.clear()
+            self.blocks.clear()
+            self.wiping = True
+
     def flush(self):
         try:
+            if self.wiping:
+                self.store.wipe_activity(self.settings["usage"])
+                del self.settings["usage"]
+                self.wiping = False
             if self.pause_change is not None:
                 self.store.set_paused(self.pause_change)
                 self.pause_change = None
@@ -213,6 +250,9 @@ class PendingWrites:
         return True
 
 
+DNS_RETRY_SECONDS = 10
+
+
 def create_dns_runtime():
     return DNSProxyRuntime(sync_mode="external", manage_os_protection=True)
 
@@ -229,39 +269,41 @@ def resolve_public_key_pem(device):
     return None
 
 
-def sync_dns_policy(dns_runtime, controller, store, device, last_applied, pubkey_pem):
+def sync_dns_policy(
+    dns_runtime, controller, store, device, last_applied, last_rejected, pubkey_pem
+):
     if dns_runtime is None:
-        return last_applied
+        return last_applied, last_rejected
     if device is not None:
         tokens = getattr(device, "tokens", None)
         if not pubkey_pem or not isinstance(tokens, dict):
-            return last_applied
+            return last_applied, last_rejected
         child_id = tokens.get("child_id")
         if type(child_id) is not int:
-            return last_applied
+            return last_applied, last_rejected
         envelope = getattr(device, "signed_envelope", None)
         if not isinstance(envelope, dict) and getattr(device, "cached", None) is not None:
             try:
                 envelope = store.get("signed")
             except sqlite3.Error:
-                return last_applied
-        if not isinstance(envelope, dict) or envelope == last_applied:
-            return last_applied
+                return last_applied, last_rejected
+        if not isinstance(envelope, dict) or envelope == last_applied or envelope == last_rejected:
+            return last_applied, last_rejected
         verdict, _ = dns_runtime.apply_signed_envelope(
             envelope,
             public_key_pem=pubkey_pem,
             expected_child_id=child_id,
         )
         if verdict in ("accept", "unchanged"):
-            return envelope
+            return envelope, None
         servicemanager.LogErrorMsg(f"OpenGuard Kids: rejected DNS policy envelope ({verdict})")
-        return last_applied
+        return last_applied, envelope
 
     policy = controller.policy
     if isinstance(policy, dict) and policy != last_applied:
         dns_proxy.apply_policy(policy, persist=True, cache_path=dns_runtime.cache_path)
-        return policy
-    return last_applied
+        return policy, None
+    return last_applied, last_rejected
 
 
 def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, dns_runtime=None):
@@ -270,7 +312,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
     if watch.paused:
         controller.paused.set()
     poller = threading.Thread(
-        target=device.sync if device else controller.poll_loop,
+        target=device.run if device else controller.poll_loop,
         args=(controller,) if device else (),
         daemon=True,
     )
@@ -280,14 +322,17 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
     def on_dns_block(event):
         controller.app_notice = (time.monotonic() + 6, str(event["message_vi"]))
         if not controller.paused.is_set():
-            writes.blocks.append((controller.day, f"Web: {event['domain']}"))
             detail = {"subject": event["domain"], "reason": event["reason"]}
             if isinstance(event.get("policy_version"), int):
                 detail["policy_version"] = event["policy_version"]
-            writes.event("blocked_domain", detail)
+            with writes.activity_lock:
+                writes.blocks.append((controller.day, f"Web: {event['domain']}"))
+                writes.event("blocked_domain", detail)
 
     dns_started = False
+    next_dns_retry = 0.0
     applied_dns_policy = None
+    rejected_dns_policy = None
     pubkey_pem = resolve_public_key_pem(device) if dns_runtime is not None and device else None
     if dns_runtime is not None:
         dns_proxy.register_block_listener(on_dns_block)
@@ -295,11 +340,21 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
             dns_runtime.start()
             dns_started = True
         except OSError as exc:
+            next_dns_retry = time.monotonic() + DNS_RETRY_SECONDS
             servicemanager.LogErrorMsg(f"OpenGuard Kids: DNS proxy startup failed: {exc}")
-        applied_dns_policy = sync_dns_policy(
-            dns_runtime, controller, store, device, applied_dns_policy, pubkey_pem
-        )
+        if dns_started:
+            applied_dns_policy, rejected_dns_policy = sync_dns_policy(
+                dns_runtime,
+                controller,
+                store,
+                device,
+                applied_dns_policy,
+                rejected_dns_policy,
+                pubkey_pem,
+            )
 
+    session_idle = SessionIdle()
+    controller.idle_session = None
     monitor = threading.Thread(target=monitor_apps, args=(controller, writes, device), daemon=True)
     monitor.start()
     poller.start()
@@ -309,15 +364,30 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
             tzinfo=VIETNAM, hour=23, minute=59, second=59
         )
     clock = Clock(start, time.monotonic())
+    ack_pending = False
     previously_blocked = False
     try:
         while not controller.stop.is_set():
             if dns_runtime is not None:
-                if device and not pubkey_pem:
-                    pubkey_pem = resolve_public_key_pem(device)
-                applied_dns_policy = sync_dns_policy(
-                    dns_runtime, controller, store, device, applied_dns_policy, pubkey_pem
-                )
+                if not dns_started and time.monotonic() >= next_dns_retry:
+                    try:
+                        dns_runtime.start()
+                        dns_started = True
+                    except OSError as exc:
+                        next_dns_retry = time.monotonic() + DNS_RETRY_SECONDS
+                        servicemanager.LogErrorMsg(f"OpenGuard Kids: DNS proxy retry failed: {exc}")
+                if dns_started:
+                    if device and not pubkey_pem:
+                        pubkey_pem = resolve_public_key_pem(device)
+                    applied_dns_policy, rejected_dns_policy = sync_dns_policy(
+                        dns_runtime,
+                        controller,
+                        store,
+                        device,
+                        applied_dns_policy,
+                        rejected_dns_policy,
+                        pubkey_pem,
+                    )
             child = active_child()
             restart = watch.check(time.monotonic(), child[0] if child else None, ipc.pulse)
             if watch.paused and controller.paused.is_set() and writes.pause_change is None:
@@ -337,7 +407,13 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 writes.pause_change = watch.paused
             if restart:
                 threading.Thread(target=restart_tray, daemon=True).start()
-            idle = child[1] if child else 0
+            limit = controller.time_policy.idle_limit_seconds
+            try:
+                idle = session_idle.read(child, limit, time.monotonic())
+            except (OSError, pywintypes.error) as exc:
+                servicemanager.LogErrorMsg(f"Cannot measure session idle: {exc}")
+                idle = 0
+            controller.idle_session = child[0] if child and limit and idle >= limit else None
             commands, confirmed = (), ()
             local = None
             waiting = device is not None and device.cached is None
@@ -355,7 +431,6 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 wall = datetime.now(VIETNAM)
                 if not watch.paused and clock.detect_change(wall, now):
                     writes.event("clock_changed", {"value": int((wall - local).total_seconds())})
-                limit = controller.time_policy.idle_limit_seconds
                 device.state = (
                     "locked" if not child else "idle" if limit and idle >= limit else "active"
                 )
@@ -370,8 +445,12 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 if device and not watch.paused:
                     for _ in controller.warned - warned:
                         writes.event("quota_warning", {})
+            if controller.commands.pop("wipe_pending", False):
+                writes.discard_activity()
+                controller.app_notice = (0, "")
             if commands or confirmed:
                 writes.settings["usage"] = controller.snapshot()
+                ack_pending = bool(controller.commands.get("acks"))
             if blocked and child:
                 if not previously_blocked:
                     writes.settings["usage"] = controller.snapshot()
@@ -398,6 +477,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 if local:
                     writes.settings["trusted_time"] = local.isoformat()
             writes.flush()
+            if device and ack_pending and "usage" not in writes.settings:
+                ack_pending = False
+                device.ack_due.set()
+                device.wake.set()
             controller.stop.wait(1)
     finally:
         controller.stop.set()
@@ -409,6 +492,8 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
         writes.settings["usage"] = controller.snapshot()
         if not writes.flush():
             servicemanager.LogErrorMsg("Agent stopped with unsaved data")
+        if device:
+            device.wake.set()
         poller.join(timeout=6)
 
 

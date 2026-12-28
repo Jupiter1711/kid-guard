@@ -130,14 +130,16 @@ Nếu chép Agent thủ công vào Windows, chép toàn bộ tệp Python trong 
 
 ## Chạy DNS proxy trong máy ảo
 
-DNS proxy chặn tên miền theo luật của server, kể cả tên miền con. Tên miền bị chặn được trả về `127.0.0.2`, nơi proxy phục vụ một trang giải thích lý do chặn. Không cần cài thêm thư viện.
+DNS proxy chặn tên miền theo luật của server, kể cả tên miền con, lắng nghe song song IPv4 (`127.0.0.1:53`) và IPv6 (`[::1]:53`). Tên miền bị chặn được trả về `127.0.0.2`, nơi proxy phục vụ một trang giải thích lý do chặn. Không cần cài thêm thư viện ngoài khi chạy độc lập.
+
+- **Biến môi trường `OGK_UPSTREAM`**: Địa chỉ máy chủ DNS cấp trên mà proxy chuyển tiếp tên miền được phép tới. Khi chạy trên Windows, `dns_proxy.py` và `dns_guard.py` tự phát hiện DNS IPv4 thật của card mạng đang hoạt động trước khi đổi sang `127.0.0.1`; chỉ khi không phát hiện được mới dùng giá trị dự phòng mặc định **`10.0.2.3`** (địa chỉ này **chỉ dùng được trong mạng VirtualBox NAT**). Khi chạy ngoài VirtualBox NAT (Wi-Fi/LAN thật hoặc VM Bridged), đặt rõ `OGK_UPSTREAM` (ví dụ `set OGK_UPSTREAM=192.168.1.1` hoặc `1.1.1.1`) trước khi khởi chạy nếu muốn cố định máy chủ DNS cấp trên.
 
 Làm bằng tài khoản `phuhuynh` (admin):
 
 1. Mở CMD bằng **Run as administrator**, chạy `python C:\ogk\agent\dns_proxy.py` và để cửa sổ chạy.
-2. Chuột phải `C:\ogk\agent\dns_on.bat` → **Run as administrator** để máy ảo dùng DNS `127.0.0.1`.
+2. Chuột phải `C:\ogk\agent\dns_on.bat` → **Run as administrator** để bật bảo vệ DNS (trỏ `127.0.0.1` & `::1`, dựng luật tường lửa cổng `53`/`853`, tắt DoH trình duyệt).
 3. Thử: `nslookup example.com` ra `127.0.0.2`; mở `http://example.com` thấy trang báo chặn.
-4. Xong thì chạy `dns_off.bat` bằng quyền admin để trả DNS về mặc định, rồi mới tắt proxy.
+4. Xong thì chạy `dns_off.bat` bằng quyền admin để gỡ bảo vệ và trả DNS về mặc định, rồi mới tắt proxy.
 
 ## Đổi cấu trúc database
 
@@ -183,9 +185,11 @@ Khi SQLite đang bận lúc khởi động, service tạm ngắt riêng phiên `
 
 Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu trạng thái trong SQLite. Khi ngoài lịch hoặc hết ân hạn, service ngắt phiên bằng WTSDisconnectSession. Nếu đăng nhập lại khi đã hết giờ, service ngắt lại ở lần kiểm tra tiếp theo (mỗi giây). Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
 
+Nếu WTS thiếu thời điểm thao tác, service chạy `session_idle.py` bằng tài khoản trẻ để đo thời gian nghỉ trong đúng phiên. Khi đã nghỉ đủ lâu, service kiểm tra lại mỗi khoảng 1 giây. Nếu không khởi chạy được phép đo, service tiếp tục tính quota và thử lại sau 10 giây. Khi nâng cấp, chép cả tệp này cùng các tệp Python khác.
+
 Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Task Scheduler mở khay qua tác vụ `OpenGuardKidsTray` khi `be` đăng nhập, bằng quyền thông thường. Gỡ tác vụ bằng `schtasks.exe /Delete /TN OpenGuardKidsTray` khi gỡ service. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
 
-Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules` và hiện lý do qua khay. Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
+Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules`, đồng thời chạy nhúng `DNSProxyRuntime(sync_mode="external")` lọc tên miền, ép SafeSearch và hiện lý do qua khay. Nếu chạy service ngoài mạng VirtualBox NAT (nơi mặc định dự phòng `10.0.2.3` không tồn tại), có thể đặt biến môi trường hệ thống `OGK_UPSTREAM` tới DNS thật của mạng (khi không đặt, `dns_guard.py` tự phát hiện DNS IPv4 đang hoạt động của card mạng trước khi trỏ về `127.0.0.1`). Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
 
 ### Ghép đôi service với API v1
 
@@ -195,6 +199,10 @@ Service lưu SQLite ở `%ProgramData%\OpenGuardKids\agent.db`. Trước lần c
 
 Agent gửi lô qua `POST /api/v1/events/batch`. Server chống trùng theo thiết bị và `event_id`. Agent xóa các ID trong lô được chấp nhận hoặc bị từ chối với lý do vĩnh viễn theo mục 4b của API. Khi thiếu xác nhận, Agent giữ sự kiện để thử lại. Nếu thời điểm ghi vượt quá giờ HTTP của server hơn 5 phút, Agent dùng giờ phản hồi policy làm mốc ước tính khi gửi. Mốc này không điều chỉnh quota.
 
+Khi nâng cấp, cài lại phụ thuộc trong `agent/requirements.txt` để có `websockets`. Sau khi xác minh luật đầu tiên, service mở `/api/v1/ws` với cùng quy tắc ghim TLS. Lệnh khẩn được thực hiện ngay, ghi vào SQLite rồi xác nhận bằng heartbeat. Khi mất kết nối, service thử lại sau 1, 2, 4, 8, 16 rồi 30 giây và tiếp tục dùng heartbeat dự phòng.
+
+Khi nhận `wipe_data`, Agent xóa sự kiện, lịch sử yêu cầu và thống kê chặn cục bộ trước khi xác nhận. Luật, thời gian đã dùng trong ngày và mã lệnh đã thực hiện vẫn được giữ. Lệnh gửi lại cùng mã không xóa dữ liệu mới.
+
 Sau khi ghép, service gửi heartbeat mỗi 60 giây, lấy giờ server cộng thời gian monotonic và ghi sự kiện khi lệch quá 120 giây. Nếu khởi động lại khi offline, Agent dùng mốc đã lưu và đợi server xác nhận trước khi sang ngày mới. Lệnh mở khóa từ phụ huynh chỉ bỏ khóa từ xa, lịch và quota vẫn áp dụng.
 
 Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.
@@ -203,7 +211,7 @@ Hai mục minh bạch trong menu khay hiển thị thời gian đã dùng, trạ
 
 Nếu khay không còn gửi tín hiệu, service yêu cầu Task Scheduler mở lại trong phiên trẻ. Sau 3 lỗi trong 120 giây, service dừng cả việc ghi lịch sử hoạt động lẫn việc gửi heartbeat, tiếp tục áp dụng quota và chặn ứng dụng, đồng thời xếp cảnh báo `tray_failure` để gửi qua API sự kiện. Khi khay ổn định lại 120 giây, service tiếp tục ghi hoạt động. ACL thư mục SQLite chỉ cấp toàn quyền cho SYSTEM và Administrators. Kiểm tra bằng `icacls "%ProgramData%\OpenGuardKids"`.
 
-Trong thời gian tạm dừng, Agent vẫn tải luật, gửi cảnh báo lỗi khay và chuyển yêu cầu do trẻ chủ động tạo nếu server hỗ trợ. Các sự kiện hoạt động trước đó nằm trong SQLite đến khi giám sát hoạt động lại.  Bộ đếm quota vẫn chạy để thực thi luật. Giờ server và lệnh của phụ huynh (kể cả cộng phút đã duyệt) phải chờ heartbeat hoạt động lại.
+Trong thời gian tạm dừng, Agent vẫn tải luật, gửi cảnh báo lỗi khay và chuyển yêu cầu do trẻ chủ động tạo nếu server hỗ trợ. Các sự kiện hoạt động trước đó nằm trong SQLite đến khi giám sát hoạt động lại.  Bộ đếm quota vẫn chạy để thực thi luật. Agent vẫn nhận lệnh qua WebSocket, nhưng chờ heartbeat hoạt động lại để gửi xác nhận.
 
 Nếu trẻ không thể đăng nhập đủ lâu để khay phục hồi, mở CMD bằng quyền Administrator trong phiên phụ huynh và chạy khi service đang hoạt động.
 

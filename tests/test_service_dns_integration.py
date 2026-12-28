@@ -49,7 +49,9 @@ def _reset_dns_globals():
     dns_proxy.blocked_categories = set(dns_proxy.DEFAULT_BLOCKED_CATEGORIES)
     dns_proxy.safesearch_enabled = True
     dns_proxy.policy_version = None
+    dns_proxy.policy_child_id = None
     dns_proxy.verified_paired_version = None
+    dns_proxy.verified_paired_child_id = None
     dns_proxy.clear_block_notifications()
     yield
     dns_proxy.UPSTREAM = orig_upstream
@@ -58,7 +60,9 @@ def _reset_dns_globals():
     dns_proxy.blocked_categories = set(dns_proxy.DEFAULT_BLOCKED_CATEGORIES)
     dns_proxy.safesearch_enabled = True
     dns_proxy.policy_version = None
+    dns_proxy.policy_child_id = None
     dns_proxy.verified_paired_version = None
+    dns_proxy.verified_paired_child_id = None
     dns_proxy.clear_block_notifications()
 
 
@@ -146,7 +150,7 @@ def test_service_run_embeds_dns_runtime_applies_signed_envelope_and_records_bloc
     store.put("signed", v3_env)
 
     dev = service.Device(store)
-    monkeypatch.setattr(dev, "sync", lambda _controller: None)
+    monkeypatch.setattr(dev, "run", lambda _controller: None)
     controller = service.Controller({"day": "2026-12-28", "policy": v3_policy})
     monkeypatch.setattr(service, "active_child", lambda: None)
     monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
@@ -293,7 +297,7 @@ def test_service_rejects_wrong_child_dns_envelope(tmp_path: Path, monkeypatch: p
         tokens={"child_id": 1},
         public_key_pem=pub_pem,
         signed_envelope=wrong_child_env,
-        sync=lambda _c: None,
+        run=lambda _c: None,
     )
     controller = service.Controller({"day": "2026-12-28"})
     monkeypatch.setattr(service, "active_child", lambda: None)
@@ -378,9 +382,10 @@ def test_paired_agent_db_policy_v1_overrides_higher_unsigned_legacy_cache(tmp_pa
         )
     mock_urlopen.assert_not_called()
 
-    # 3. Kiểm thử DNSProxyRuntime(sync_mode='auto') tự nạp luật đã ký từ agent.db lúc khởi động
+    # 3. Kiểm thử DNSProxyRuntime(sync_mode='external') tự nạp luật đã ký từ agent.db lúc khởi động dù cache cũ không rõ bé ở v9
     dns_proxy.blocked = set()
     dns_proxy.policy_version = 9
+    dns_proxy.policy_child_id = None
     runtime = dns_service.DNSProxyRuntime(
         dns_port=0,
         sinkhole_ip="127.0.0.1",
@@ -513,3 +518,287 @@ def test_enable_all_protections_rolls_back_firewall_on_partial_failure():
     # Phải có lời gọi delete rule sau bước lỗi để dọn sạch tường lửa
     delete_cmds = [c for c in executed if "delete" in c]
     assert len(delete_cmds) >= len(dns_guard.FIREWALL_RULE_NAMES) * 2
+
+
+def test_child_id_scoped_version_and_no_repeated_reject_log_spam(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Lỗi 1 của Minh: chỉ so version khi cùng child_id, cache cũ không rõ bé bỏ qua version, và không spam log mỗi giây."""
+    priv = Ed25519PrivateKey.generate()
+    pub_pem = (
+        priv.public_key()
+        .public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+        .decode("utf-8")
+    )
+    cache_file = tmp_path / "dns_policy_cache.json"
+    # 1. Cache v8 cũ không có child_id -> server ký v1 cho bé 2 phải được áp dụng (không bị reject_version)
+    cache_file.write_text(json.dumps({"version": 8, "blocked_domains": []}), encoding="utf-8")
+    runtime = dns_service.DNSProxyRuntime(
+        dns_port=0,
+        sinkhole_ip="127.0.0.1",
+        block_page_port=0,
+        cache_path=cache_file,
+        sync_mode="external",
+        manage_os_protection=False,
+    )
+    dns_proxy.load_cached_policy(cache_file)
+    assert dns_proxy.policy_version == 8
+    assert dns_proxy.policy_child_id is None
+
+    child2_v8 = _sign_policy(
+        priv,
+        {
+            "child_id": 2,
+            "version": 8,
+            "quota_minutes": 90,
+            "web": {"blocked_domains": ["child2.example"]},
+        },
+    )
+    verdict, applied = runtime.apply_signed_envelope(
+        child2_v8, public_key_pem=pub_pem, expected_child_id=2
+    )
+    assert (verdict, applied) == ("accept", True)
+    assert (dns_proxy.policy_child_id, dns_proxy.policy_version) == (2, 8)
+
+    # 2. Ghép lại máy sang bé 1 có bản ký v2 (< v8 của bé 2) -> phải được chấp nhận vì khác child_id
+    child1_v2 = _sign_policy(
+        priv,
+        {
+            "child_id": 1,
+            "version": 2,
+            "quota_minutes": 60,
+            "web": {"blocked_domains": ["child1.example"]},
+        },
+    )
+    verdict, applied = runtime.apply_signed_envelope(
+        child1_v2, public_key_pem=pub_pem, expected_child_id=1
+    )
+    assert (verdict, applied) == ("accept", True)
+    assert (dns_proxy.policy_child_id, dns_proxy.policy_version) == (1, 2)
+    assert dns_proxy.is_blocked("child1.example") is True
+
+    # 3. Cùng bé 1 mà đưa bản cũ v1 -> bị reject_version; chạy 3 tick trong service.run chỉ log lỗi ĐÚNG 1 lần
+    child1_v1_stale = _sign_policy(
+        priv,
+        {
+            "child_id": 1,
+            "version": 1,
+            "quota_minutes": 60,
+            "web": {"blocked_domains": []},
+        },
+    )
+    fake_scm = Mock()
+    monkeypatch.setattr(service, "servicemanager", fake_scm)
+    store = service.Store(tmp_path / "no_spam.db")
+    fake_device = Mock(
+        inbox=SimpleQueue(),
+        cached=({"version": 2}, None),
+        tokens={"child_id": 1},
+        public_key_pem=pub_pem,
+        signed_envelope=child1_v1_stale,
+        run=lambda _c: None,
+    )
+    controller = service.Controller({"day": "2026-12-28"})
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    ticks = {"n": 0}
+
+    def wait_3_ticks(_delay):
+        ticks["n"] += 1
+        if ticks["n"] >= 3:
+            controller.stop.set()
+
+    monkeypatch.setattr(controller.stop, "wait", wait_3_ticks)
+    service.run(
+        controller,
+        store,
+        Mock(pulse=0),
+        fake_device,
+        saved_time="2026-12-28T10:00:00+07:00",
+        dns_runtime=runtime,
+    )
+    reject_logs = [
+        call.args[0]
+        for call in fake_scm.LogErrorMsg.call_args_list
+        if "rejected DNS policy envelope (reject_version)" in str(call.args[0])
+    ]
+    assert len(reject_logs) == 1
+    assert dns_proxy.is_blocked("child1.example") is True
+
+
+def test_service_retries_dns_startup_after_transient_port_53_busy_with_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Lỗi 2 của Minh: mở cổng 53 lỗi thì không bật bảo vệ DNS (hoặc rollback nếu OS fail), và service tự thử lại sau."""
+    real_bind = dns_proxy.bind_dns_sockets
+    attempts = {"bind": 0}
+
+    def flaky_bind(*, port=None):
+        attempts["bind"] += 1
+        if attempts["bind"] == 1:
+            raise OSError("Port 53 busy during boot")
+        return real_bind(port=port)
+
+    enable_mock = Mock(return_value={"dns": True, "firewall": True, "browser_doh_policy": True})
+    disable_mock = Mock(return_value={"firewall": True, "browser_doh_policy": True, "dns": True})
+    monkeypatch.setattr(dns_proxy, "bind_dns_sockets", flaky_bind)
+    monkeypatch.setattr(dns_guard, "resolve_upstream_dns", lambda **_kw: "192.168.1.1")
+    monkeypatch.setattr(dns_guard, "enable_all_protections", enable_mock)
+    monkeypatch.setattr(dns_guard, "disable_all_protections", disable_mock)
+    monkeypatch.setattr(dns_guard, "ensure_loopback_dns", Mock(return_value=True))
+    monkeypatch.setattr(service, "DNS_RETRY_SECONDS", 0)
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+
+    store = service.Store(tmp_path / "retry.db")
+    controller = service.Controller(
+        {
+            "day": "2026-12-28",
+            "policy": {"version": 2, "quota_minutes": 90, "blocked_domains": ["retry.example"]},
+        }
+    )
+    monkeypatch.setattr(controller, "poll_loop", lambda: None)
+    runtime = dns_service.DNSProxyRuntime(
+        dns_port=0,
+        sinkhole_ip="127.0.0.1",
+        block_page_port=0,
+        cache_path=tmp_path / "cache.json",
+        sync_mode="external",
+        manage_os_protection=True,
+        watchdog_interval_sec=60.0,
+    )
+
+    def on_wait(_delay):
+        # Sau tick 1 retry phải thành công, đã bật bảo vệ và áp luật chặn retry.example
+        assert runtime._started is True
+        assert dns_proxy.is_blocked("retry.example") is True
+        controller.stop.set()
+
+    monkeypatch.setattr(controller.stop, "wait", on_wait)
+    service.run(
+        controller,
+        store,
+        Mock(pulse=0),
+        saved_time="2026-12-28T10:00:00+07:00",
+        dns_runtime=runtime,
+    )
+
+    assert attempts["bind"] == 2
+    enable_mock.assert_called_once_with(upstream_ip="192.168.1.1")
+    disable_mock.assert_called_once()
+    assert runtime.sockets == []
+
+    # Kiểm chứng rollback khi enable_all_protections thất bại nửa chừng (dns=False, firewall=True)
+    partial_enable = Mock(
+        return_value={"dns": False, "firewall": True, "browser_doh_policy": False}
+    )
+    rollback_disable = Mock()
+    monkeypatch.setattr(dns_proxy, "bind_dns_sockets", real_bind)
+    monkeypatch.setattr(dns_guard, "enable_all_protections", partial_enable)
+    monkeypatch.setattr(dns_guard, "disable_all_protections", rollback_disable)
+    failing_runtime = dns_service.DNSProxyRuntime(
+        dns_port=0,
+        sinkhole_ip="127.0.0.1",
+        block_page_port=0,
+        cache_path=tmp_path / "cache2.json",
+        sync_mode="external",
+        manage_os_protection=True,
+    )
+    with pytest.raises(OSError, match="OS DNS loopback protection failed"):
+        failing_runtime.start()
+    rollback_disable.assert_called_once()
+    assert failing_runtime.sockets == []
+
+
+def test_blocked_domain_event_ingested_by_server_without_bad_subject(tmp_path: Path):
+    """Lỗi 3 của Minh: api_event gửi đủ subject cho blocked_domain để server/events.py chấp nhận lên Dashboard."""
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from server import events as server_events
+    from server.models import Base, Child, Device, Event, Parent, Policy
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        parent = Parent(email="p@example.test", password_hash="x")
+        db.add(parent)
+        db.flush()
+        child = Child(parent_id=parent.id, name="Be")
+        db.add(child)
+        db.flush()
+        policy = Policy(child_id=child.id, version=3, body_json="{}")
+        dev = Device(id="dev_dns_01", child_id=child.id, name="VM", fingerprint_hash="h" * 64)
+        db.add_all([policy, dev])
+        db.commit()
+
+        store = service.Store(tmp_path / "events.db")
+        store.event(
+            "blocked_domain",
+            {
+                "subject": "sub.blocked-web.example",
+                "reason": "blocked_domains",
+                "policy_version": 3,
+            },
+        )
+        sent_batches: list[dict] = []
+
+        def fake_send(path: str, body: dict):
+            assert path == "/events/batch"
+            sent_batches.append(body)
+            return server_events.ingest(db, dev, body["events"])
+
+        store.flush(fake_send)
+        assert len(sent_batches) == 1
+        assert sent_batches[0]["events"][0]["subject"] == "sub.blocked-web.example"
+        assert store.pending() == []
+
+        rows = db.scalars(select(Event).where(Event.type == "blocked_domain")).all()
+        assert len(rows) == 1
+        assert rows[0].subject == "blocked-web.example"
+        assert rows[0].policy_id == policy.id
+
+
+def test_external_sync_mode_runs_dns_watchdog_in_background_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Lỗi 4 của Minh: sync_mode='external' vẫn chạy ensure_loopback_dns() định kỳ ở luồng riêng."""
+    import threading
+
+    called = threading.Event()
+    caller_threads: list[str] = []
+
+    def fake_watchdog():
+        caller_threads.append(threading.current_thread().name)
+        called.set()
+        return True
+
+    monkeypatch.setattr(dns_guard, "resolve_upstream_dns", lambda **_kw: "10.0.2.3")
+    monkeypatch.setattr(
+        dns_guard,
+        "enable_all_protections",
+        Mock(return_value={"dns": True, "firewall": True, "browser_doh_policy": True}),
+    )
+    monkeypatch.setattr(
+        dns_guard,
+        "disable_all_protections",
+        Mock(return_value={"firewall": True, "browser_doh_policy": True, "dns": True}),
+    )
+    monkeypatch.setattr(dns_guard, "ensure_loopback_dns", fake_watchdog)
+
+    runtime = dns_service.DNSProxyRuntime(
+        dns_port=0,
+        sinkhole_ip="127.0.0.1",
+        block_page_port=0,
+        cache_path=tmp_path / "watchdog_cache.json",
+        sync_mode="external",
+        manage_os_protection=True,
+        watchdog_interval_sec=0.05,
+    )
+    runtime.start()
+    try:
+        assert called.wait(timeout=2.0), "ensure_loopback_dns() không chạy ở sync_mode='external'"
+        assert caller_threads[0] == "ogk-dns-watchdog"
+        assert caller_threads[0] != threading.current_thread().name
+    finally:
+        runtime.stop()

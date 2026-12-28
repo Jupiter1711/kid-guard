@@ -1,6 +1,6 @@
 import ctypes
 import sys
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 with (
     patch.dict(
@@ -105,7 +105,11 @@ def test_pending_session_never_uses_demo_quota(tmp_path, monkeypatch):
 
 
 def test_admin_resume_needs_no_child_session_and_preserves_quota(tmp_path, monkeypatch):
-    from agent import device, recovery
+    from importlib import import_module
+
+    from agent import recovery
+
+    device = import_module("agent.device")
 
     path = tmp_path / "agent.db"
     store = service.Store(path)
@@ -319,7 +323,7 @@ def test_missing_app_rules_and_policy_refresh_preserve_open_app(monkeypatch):
             controller.policy = {"version": 3}
         return ()
 
-    writes = Mock()
+    writes = MagicMock()
 
     def first_start(kind, detail, **kwargs):
         if kind == "app_start":
@@ -426,7 +430,7 @@ def test_unpaired_idle_session_keeps_app_enforcement_active(monkeypatch):
     monkeypatch.setattr(service, "active_child", lambda: (8, 60))
     scan = Mock(return_value=())
     monkeypatch.setattr(service, "enforce", scan)
-    writes = Mock()
+    writes = MagicMock()
     service.monitor_apps(controller, writes, None)
     assert scan.call_count == 2
     writes.event.assert_not_called()
@@ -463,3 +467,126 @@ def test_sleep_across_midnight_keeps_usage_on_its_original_day(tmp_path, monkeyp
     first, second = [e for e in writes.events if e["kind"] == "app_stop"]
     assert first["occurred_at"] == (start + timedelta(seconds=3)).isoformat()
     assert [first["detail"]["duration_sec"], second["detail"]["duration_sec"]] == [3, 2]
+
+
+def test_console_without_wts_input_does_not_use_logon_as_last_input(monkeypatch):
+    info = service.SessionInfo(
+        level=1, session=1, state=0, flags=1, user="be", domain="PC", logon=1, current=10**12
+    )
+
+    def query(_, session, kind, buf, size):
+        buf._obj.value = ctypes.addressof(info)
+        size._obj.value = ctypes.sizeof(info)
+        return True
+
+    api = Mock(WTSQuerySessionInformationW=query)
+    monkeypatch.setattr(ctypes, "windll", Mock(wtsapi32=api), raising=False)
+    monkeypatch.setattr(
+        service, "win32ts", Mock(WTSActive=0, WTSGetActiveConsoleSessionId=lambda: 1)
+    )
+    monkeypatch.setenv("COMPUTERNAME", "PC")
+    assert service.active_child() == (1, None)
+    api.WTSFreeMemory.assert_called_once()
+
+
+def test_urgent_lock_disconnects_before_ack_and_survives_busy_database(tmp_path, monkeypatch):
+    from datetime import datetime
+    from queue import SimpleQueue
+
+    store = service.Store(tmp_path / "agent.db")
+    controller = service.Controller({})
+    agent = Mock(cached=True, inbox=SimpleQueue())
+    command = {"id": "cmd_1", "type": "lock_now"}
+    agent.inbox.put((datetime.now(service.VIETNAM), service.time.monotonic(), [command], []))
+    monkeypatch.setattr(service, "active_child", lambda: (4, 0))
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    disconnect = Mock()
+    monkeypatch.setattr(service, "disconnect_child", disconnect)
+    with store.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+
+        def tick(_):
+            if db.in_transaction:
+                disconnect.assert_called_once_with(4)
+                agent.ack_due.set.assert_not_called()
+                db.rollback()
+            else:
+                assert store.get("usage")["commands"]["acks"] == ["cmd_1"]
+                agent.ack_due.set.assert_called_once()
+                controller.stop.set()
+
+        monkeypatch.setattr(controller.stop, "wait", tick)
+        service.run(controller, store, Mock(pulse=service.time.monotonic()), agent)
+
+
+def test_wipe_commits_before_ack_and_replay_keeps_new_requests(tmp_path, monkeypatch):
+    from datetime import datetime
+    from queue import SimpleQueue
+    from uuid import uuid4
+
+    store = service.Store(tmp_path / "agent.db")
+    store.put("signed", {"version": 3})
+    store.event("app_start", {"name": "old.exe"})
+    store.submit({"id": str(uuid4()), "kind": "false_block", "reason": "old"})
+    controller = service.Controller({"used_seconds": 42, "commands": {"seen": ["prior"]}})
+    store.record_block(controller.day, "old")
+    agent = Mock(cached=True, inbox=SimpleQueue())
+    command = {"id": "cmd_2", "type": "wipe_data"}
+
+    def receive():
+        agent.inbox.put((datetime.now(service.VIETNAM), service.time.monotonic(), [command], []))
+
+    receive()
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    with store.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+
+        def tick(_):
+            if db.in_transaction:
+                agent.ack_due.set.assert_not_called()
+                assert store.pending()
+                db.rollback()
+            elif agent.ack_due.set.call_count == 1:
+                assert not store.pending() and not store.requests()
+                assert not store.summary(controller.day)
+                assert store.get("signed") == {"version": 3}
+                usage = store.get("usage")
+                assert usage["used_seconds"] == 42
+                assert usage["commands"]["seen"] == ["cmd_2", "prior"]
+                assert usage["commands"]["acks"] == ["cmd_2"]
+                store.submit({"id": str(uuid4()), "kind": "false_block", "reason": "new"})
+                receive()
+            else:
+                controller.stop.set()
+
+        monkeypatch.setattr(controller.stop, "wait", tick)
+        service.run(controller, store, Mock(pulse=0), agent)
+    assert [item["reason"] for item in store.requests()] == ["new"]
+
+
+def test_wipe_drops_buffered_history_and_open_app_duration(tmp_path, monkeypatch):
+    store = service.Store(tmp_path / "db")
+    writes = service.PendingWrites(store)
+    writes.blocks.append(("2026-12-28", "old"))
+    controller = Mock(policy={}, time_policy=Mock(idle_limit_seconds=0))
+    controller.stop.is_set.return_value = False
+    controller.paused.is_set.return_value = False
+    controller.stop.wait.side_effect = [False, False, False, True]
+    monkeypatch.setattr(service, "active_child", lambda: (8, 0))
+    scans = iter([1, 2, 3])
+
+    def scan(session, rules, current, running):
+        if next(scans) == 2:
+            writes.discard_activity()
+            writes.settings["usage"] = {"used_seconds": 42}
+        running.add("editor.exe")
+        return ()
+
+    monkeypatch.setattr(service, "enforce", scan)
+    monkeypatch.setattr(service, "time", Mock(monotonic=Mock(side_effect=[1, 100, 105])))
+    service.monitor_apps(controller, writes, Mock(cached=True, tokens={}))
+    assert writes.flush()
+    assert not store.summary("2026-12-28")
+    assert [event["kind"] for event in store.pending()] == ["app_start", "app_stop"]
+    assert store.pending()[-1]["detail"]["duration_sec"] == 5

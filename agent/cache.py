@@ -63,6 +63,15 @@ class Store:
         with self.transaction() as db:
             db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
 
+    def wipe_activity(self, usage):
+        # Publish the ACK and deletion in one transaction, even across a crash.
+        with self.transaction() as db:
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("DELETE FROM events")
+            db.execute("DELETE FROM requests")
+            db.execute("DELETE FROM blocks")
+            db.execute("INSERT OR REPLACE INTO settings VALUES ('usage',?)", (json.dumps(usage),))
+
     def event(self, kind, detail):
         self.insert_event(self.make_event(kind, detail))
 

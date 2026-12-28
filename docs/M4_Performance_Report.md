@@ -6,9 +6,11 @@
 
 ---
 
+> **Phạm vi đo CPU/RAM**: Phép đo tài nguyên bên dưới đo **tiến trình worker DNS độc lập** (`DNSProxyRuntime(sync_mode="external")` + bảng 225 miền `categories.csv` + vòng lặp 1 giây truy vấn SQLite `Store`), **chưa bao gồm** luồng quét tiến trình ứng dụng `psutil.process_iter()` (`monitor_apps`), luồng WMI theo dõi card mạng (`watch_adapters`) và kết nối WebSocket (`agent/realtime.py`) của Windows Service đầy đủ.
+
 ## 1. Môi trường thực nghiệm & Phương pháp đo
 
-Mọi phép đo đều sử dụng bộ đếm phần cứng đơn điệu độ phân giải nano-giây (`time.perf_counter_ns()`) cho độ trễ và thư viện `psutil` trên **tiến trình Agent tách biệt** (để luồng sinh tải không làm nhiễu số liệu CPU/RAM của Agent). Mỗi phép đo lấy **`N = 50` mẫu độc lập** (vượt yêu cầu tối thiểu 30 mẫu của đặc tả M4), sau khi đã khởi động làm nóng (*warmup*) socket và bảng phân loại 225 tên miền (`categories.csv`).
+Mọi phép đo đều sử dụng bộ đếm phần cứng đơn điệu độ phân giải nano-giây (`time.perf_counter_ns()`) cho độ trễ và thư viện `psutil` trên **tiến trình worker DNS tách biệt** (để luồng sinh tải không làm nhiễu số liệu CPU/RAM của tiến trình được đo). Mỗi phép đo lấy **`N = 50` mẫu độc lập** (vượt yêu cầu tối thiểu 30 mẫu của đặc tả M4), sau khi đã khởi động làm nóng (*warmup*) socket và bảng phân loại 225 tên miền (`categories.csv`).
 
 | Tham số môi trường | Giá trị thực tế |
 | :--- | :--- |
@@ -20,9 +22,9 @@ Mọi phép đo đều sử dụng bộ đếm phần cứng đơn điệu độ
 
 ---
 
-## 2. Phép đo 1 — Mức sử dụng CPU & RAM lúc Rảnh (Idle) và Cao điểm (Peak)
+## 2. Phép đo 1 — Mức sử dụng CPU & RAM lúc Rảnh (Idle) và Cao điểm (Peak) của tiến trình DNS Proxy
 
-- **Trạng thái Rảnh (*Idle*):** Tiến trình con chạy đồng thời `DNSProxyRuntime(sync_mode="external")` (lắng nghe Dual-Stack IPv4/IPv6 + HTTP BlockPage + 225 tên miền phân loại) và vòng lặp giám sát 1 giây truy vấn SQLite `Store`, không có lưu lượng duyệt web. Lấy `N = 50` mẫu (mỗi mẫu cách nhau `100 ms`).
+- **Trạng thái Rảnh (*Idle*):** Tiến trình con chạy `DNSProxyRuntime(sync_mode="external")` (lắng nghe Dual-Stack IPv4/IPv6 + HTTP BlockPage + 225 tên miền phân loại) kèm vòng lặp 1 giây đọc SQLite `Store`, không có lưu lượng duyệt web *(chưa bật luồng quét tiến trình ứng dụng `monitor_apps` và WMI `watch_adapters`)*. Lấy `N = 50` mẫu (mỗi mẫu cách nhau `100 ms`).
 - **Trạng thái Cao điểm (*Peak Burst Stress*):** 8 luồng đồng thời bắn truy vấn DNS hỗn hợp liên tục không nghỉ trong `5,03 giây`, đạt lưu lượng thực tế **`19.078` truy vấn (`3.790,2 QPS` — cao gấp ~200 lần lưu lượng duyệt web bình thường của một máy trẻ)** trong khi lấy `N = 50` mẫu CPU/RAM.
 
 > **Lưu ý chuẩn đo `psutil` trên hệ thống đa nhân:** `psutil.Process.cpu_percent()` tính theo thang nhân CPU (tối đa `400%` trên máy 4 luồng logic). Bảng dưới ghi song song cả **giá trị thô `psutil` (%)** lẫn **tỷ lệ quy đổi trên toàn máy (`÷ 4 nhân`)**.

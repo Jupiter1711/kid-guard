@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -21,11 +22,13 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 if __package__:
     from .cache import Store, is_busy
     from .heartbeat import parse_response
+    from .realtime import listen
     from .time_policy import TimePolicy
     from .transport import connection
 else:
     from cache import Store, is_busy
     from heartbeat import parse_response
+    from realtime import listen
     from time_policy import TimePolicy
     from transport import connection
 
@@ -80,12 +83,17 @@ class Device:
     tokens_dirty = False
     paused = None
     policy_date = None
+    rejected_token = None
 
     def persist_tokens(self):
         self.store.put("device", self.tokens)
         self.tokens_dirty = False
 
     def __init__(self, store):
+        self.wipe_lock = threading.Lock()
+        self.pending_wipes = set()
+        self.wake = threading.Event()
+        self.ack_due = threading.Event()
         self.inbox = SimpleQueue()
         self.state = "locked"
         self.store = store
@@ -111,6 +119,10 @@ class Device:
                 path == "/events/batch" and any(e["type"] != "tray_failure" for e in body["events"])
             ):
                 raise InterruptedError("D7: paused activity transmission")
+        if path in ("/events/batch", "/child-requests/sync"):
+            with self.wipe_lock:
+                if self.pending_wipes:
+                    raise InterruptedError("Wipe awaiting local commit")
         if path == "/policy":
             headers = {}
             result = request(
@@ -138,6 +150,10 @@ class Device:
             if exc.args[0] != "token_expired":
                 self.revoke()
                 raise
+        self.refresh()
+        return self.authorized_request(path, body)
+
+    def refresh(self):
         refresh = {k: self.tokens[k] for k in ("device_id", "refresh_token")}
         try:
             updated = request(self.server, "/token/refresh", refresh)
@@ -149,7 +165,6 @@ class Device:
         self.tokens = updated
         self.tokens_dirty = True
         self.persist_tokens()
-        return self.authorized_request(path, body)
 
     def revoke(self):
         self.tokens = {"child_id": self.tokens["child_id"], "revoked": True}
@@ -166,15 +181,55 @@ class Device:
             "agent_time": datetime.now(UTC).isoformat(),
             "acked_commands": confirmed,
         }
-        when, commands = parse_response(self.send("/heartbeat", body))
+        self.receive(self.send("/heartbeat", body), confirmed)
+
+    def receive(self, payload, confirmed=()):
+        when, commands = parse_response(payload)
+        for command in commands:
+            key = command.get("id")
+            if command.get("type") == "wipe_data" and isinstance(key, str) and key:
+                with self.wipe_lock:
+                    self.pending_wipes.add(key)
         self.inbox.put((when, time.monotonic(), commands, confirmed))
+
+    def can_upload(self):
+        with self.wipe_lock:
+            if not self.pending_wipes:
+                return True
+        seen = self.store.get("usage", {}).get("commands", {}).get("seen", [])
+        with self.wipe_lock:
+            self.pending_wipes.difference_update(seen)
+            return not self.pending_wipes
+
+    def run(self, controller):
+        listener = threading.Thread(target=listen, args=(self, controller.stop), daemon=True)
+        listener.start()
+        try:
+            self.sync(controller)
+        finally:
+            listener.join(timeout=2)
 
     def sync(self, controller):
         self.paused = controller.paused
         next_beat = 0
-        while not controller.stop.is_set():
+        while True:
+            self.wake.clear()
+            if controller.stop.is_set():
+                return
             try:
-                if self.cached and not controller.paused.is_set() and time.monotonic() >= next_beat:
+                if self.rejected_token and self.rejected_token == self.tokens.get("access_token"):
+                    if self.rejection == "token_expired":
+                        self.refresh()
+                    else:
+                        self.revoke()
+                        controller.online = False
+                        return
+                if (
+                    self.cached
+                    and not controller.paused.is_set()
+                    and (self.ack_due.is_set() or time.monotonic() >= next_beat)
+                ):
+                    self.ack_due.clear()
                     next_beat = time.monotonic() + 10
                     self.heartbeat()
                     controller.connected()
@@ -196,7 +251,8 @@ class Device:
                     self.store.sync_requests,
                 ):
                     try:
-                        sync(self.send)
+                        if self.can_upload():
+                            sync(self.send)
                     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                         controller.online = False
             except sqlite3.Error as exc:
@@ -212,7 +268,7 @@ class Device:
                 if controller.paused.is_set() or not self.cached
                 else max(1, min(10, next_beat - time.monotonic()))
             )
-            controller.stop.wait(delay)
+            self.wake.wait(delay)
 
 
 def save_pairing(store, server, tokens):

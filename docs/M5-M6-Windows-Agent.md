@@ -24,6 +24,22 @@ SCM được cấu hình chờ 5, 15, rồi 60 giây cho các lần lỗi liên 
 
 Khi dùng server demo chưa ghép, IPC online dựa vào `GET /policy` mỗi 10 giây. Ca này không chứng minh server nhận sự kiện hoặc xử lý lệnh. Với API v1, kiểm tra thêm hàng đợi, xác nhận từng `event_id` và đối chiếu không tạo bản ghi trùng sau khi kết nối lại.
 
+### Kết quả M5 ngày 28/12/2026
+
+Windows 11 build 26200.8037, VirtualBox NAT, service và tray, server demo chưa ghép, quota 90 phút. Hai vòng đo trước khi sửa idle đều trở lại online.
+
+| Ca | Vòng 1, idle 300 giây | Vòng 2, idle 0 giây | Quota đã dùng vòng 2 (giây) |
+|---|---:|---:|---:|
+| Nối lại mạng | 10,67 s | 6,59 s | 14 → 110 |
+| Bật lại server | 7,86 s | 5,83 s | 110 → 165 |
+| Dừng đột ngột service | 6,58 s | 16,34 s | 165 → 194 |
+
+PID service đổi từ 5152 sang 5528 rồi 8016. Vòng 2 cho thấy quota không về 0 sau sự cố. Chênh lệch quota bao gồm thời gian thao tác trước khi bắt đầu đo phục hồi. Phép đo không xác nhận bảo toàn từng giây.
+
+Vòng 1 ghi 0 giây ở cả ba ca. WTS trả LastInputTime bằng 0 dù GetLastInputInfo trong phiên trẻ báo mới thao tác cách đó 0,234 giây. Agent cũ dùng giờ đăng nhập thay thế nên dừng đếm nhầm.
+
+Sau sửa, đặt ngưỡng 6 giây và đọc `/today` mỗi 2 giây. Khi WTS vẫn trả 0, số giây đã dùng tăng từ 550 lên 556, giữ ở 556 qua bốn mẫu liên tiếp rồi tăng lên 557 và 559 sau khi nhấn Shift. Đã trả luật demo về ngưỡng 300 giây.
+
 ### Phân biệt mất mạng với vô hiệu hóa thiết bị
 
 N = 7 ngày bao phủ một tuần lịch. Agent cảnh báo khi không liên lạc được trong khoảng này và vẫn dùng luật gần nhất. Tắt card mạng trong Device Manager khác với rút cáp. Nếu tất cả card Ethernet/Wi-Fi vật lý báo mã 22, Agent ngắt phiên trẻ ở vòng kiểm tra kế tiếp. WMI không chỉ ra người đã tắt card. Không thử vô hiệu hóa card khi thiếu cách đăng nhập quản trị để phục hồi. Cảnh báo dùng monotonic trong phiên chạy và ước tính thời gian máy đã tắt từ đồng hồ hệ thống, không dùng ước tính đó để cấp lại quota.
@@ -40,3 +56,11 @@ Ví dụ, nhận 08:00:00 rồi chạy 90 giây. Dù chỉnh Windows lùi ba gi�
 - Chế độ demo chưa ghép chỉ dùng đồng hồ máy. Không dùng chế độ này để kết luận về đồng bộ server.
 
 Kiểm tra lặp lại bằng `python -m pytest -q tests/test_agent_heartbeat.py tests/test_service.py`. Các ca mô phỏng gồm lùi ba giờ, lệch 119/120/121 giây, reboot khi offline qua nửa đêm, nhận luật đầu tiên và khôi phục D7. Khi thử trực tiếp với thiết bị ghép, ghi mốc heartbeat, số phút trước và sau khi lùi giờ, số sự kiện và thời gian phục hồi. Trả đồng hồ VM về đúng giờ ngay sau phép thử.
+
+### Kết quả M6 ngày 29/12/2026
+
+Trên Linux, chạy server Uvicorn và dashboard trên localhost với SQLite tạm. Agent ghép bằng mã của dashboard, kiểm tra chữ ký luật và nhận giờ qua API v1. Mô phỏng phiên Windows đang mở, tín hiệu tray và thao tác ngắt phiên. Chỉ thay giá trị giờ hệ thống truyền vào vòng lặp service, giữ nguyên đồng hồ monotonic.
+
+Khi lùi giờ 3 tiếng qua nửa đêm, ngày tính quota vẫn là 29/12. Thời gian đã dùng tăng từ 130,01 lên 133,01 giây sau ba nhịp. Hàng đợi ghi một sự kiện `clock_changed` với độ lệch −10.799 giây sau khi lấy phần nguyên. Khi trả giờ về bình thường, Agent không cấp lại quota. Kiểm thử tự động xác nhận độ lệch 119 và 120 giây không cảnh báo, 121 giây có cảnh báo.
+
+Cùng lượt chạy, từ khi gửi yêu cầu trên dashboard đến khi server ghi xác nhận mất 0,96 giây cho khóa ngay, 2,02 giây cho mở khóa và 2,02 giây cho cộng 15 phút. Đây là một lần đo mỗi lệnh trên localhost. Thời gian ngắt phiên Windows thực tế cần đo riêng.

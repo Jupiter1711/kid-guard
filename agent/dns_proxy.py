@@ -304,7 +304,9 @@ blocked: set[str] = set()
 blocked_categories: set[str] = set(DEFAULT_BLOCKED_CATEGORIES)
 safesearch_enabled: bool = True
 policy_version: int | None = None
+policy_child_id: int | None = None
 verified_paired_version: int | None = None
+verified_paired_child_id: int | None = None
 log_lock = threading.Lock()
 
 
@@ -411,16 +413,25 @@ def apply_policy(
     cache_path: Path | None = None,
     force: bool = False,
 ) -> bool:
-    global allowed, blocked, blocked_categories, policy_version, safesearch_enabled
+    global allowed, blocked, blocked_categories, policy_child_id, policy_version, safesearch_enabled
     if not isinstance(policy, dict):
         return False
     version = policy.get("version")
     if isinstance(version, bool) or not isinstance(version, int) or version < 0:
         return False
-    if not force and policy_version is not None and version <= policy_version:
-        if version < policy_version:
-            log(f"ignoring older policy v{version} (current v{policy_version})")
-        return False
+    raw_child_id = policy.get("child_id")
+    next_child_id = raw_child_id if type(raw_child_id) is int else None
+    if not force and policy_version is not None:
+        if policy_child_id is not None and next_child_id is None:
+            # Không để luật legacy không rõ child_id ghi đè luật của bé đã ghép
+            return False
+        same_scope = (policy_child_id is None and next_child_id is None) or (
+            policy_child_id is not None and next_child_id == policy_child_id
+        )
+        if same_scope and version <= policy_version:
+            if version < policy_version:
+                log(f"ignoring older policy v{version} (current v{policy_version})")
+            return False
     web = policy.get("web")
     if web is None:
         web = {}
@@ -453,6 +464,7 @@ def apply_policy(
     blocked_categories = next_categories
     safesearch_enabled = raw_safesearch
     policy_version = version
+    policy_child_id = next_child_id
     if persist:
         save_policy_cache(policy, cache_path)
     log(
@@ -515,7 +527,7 @@ def sync_paired_policy_from_agent_db(
     - `is_paired=True`: máy đã ghép đôi (`settings.device` tồn tại) -> KHÔNG lùi về `/policy` cũ.
     - `applied=True`: vừa xác thực chữ ký Ed25519 thành công và cập nhật luật DNS mới.
     """
-    global verified_paired_version
+    global verified_paired_child_id, verified_paired_version
     saved = read_agent_db_settings(db_path)
     device_info = saved.get("device")
     if not isinstance(device_info, dict):
@@ -544,15 +556,21 @@ def sync_paired_policy_from_agent_db(
     else:
         from dns_service import verify_signed_policy_envelope
 
+    baseline = (
+        verified_paired_version
+        if verified_paired_child_id is not None and verified_paired_child_id == child_id
+        else None
+    )
     verdict, verified_policy = verify_signed_policy_envelope(
         envelope,
         public_key_pem=pubkey_pem,
         expected_child_id=child_id,
-        current_version=verified_paired_version,
+        current_version=baseline,
     )
     if verdict == "accept" and verified_policy is not None:
         applied = apply_policy(verified_policy, persist=persist, cache_path=cache_path, force=True)
         if applied:
+            verified_paired_child_id = child_id
             verified_paired_version = verified_policy["version"]
             return True, True
     elif verdict not in ("unchanged",):
