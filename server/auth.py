@@ -53,7 +53,7 @@ def check_new_password(email: str, password: str) -> None:
         raise AuthError("weak_password", "Mật khẩu không được trùng email")
 
 
-def _audit(db: Session, action: str, parent_id: int | None, ip: str | None, note: str | None):
+def audit(db: Session, action: str, parent_id: int | None, ip: str | None, note: str | None):
     db.add(AuditLog(parent_id=parent_id, ip=ip, action=action, new_value=note))
 
 
@@ -67,47 +67,63 @@ def register_parent(db: Session, email: str, password: str, ip: str | None) -> P
     parent = Parent(email=email, password_hash=ph.hash(password))
     db.add(parent)
     db.flush()
-    _audit(db, "auth.register", parent.id, ip, None)
+    audit(db, "auth.register", parent.id, ip, None)
     db.commit()
     return parent
 
 
-def authenticate(db: Session, email: str, password: str, ip: str | None) -> Parent:
-    now = utcnow()
-    parent = db.scalar(select(Parent).where(Parent.email == normalize_email(email)))
-    generic = AuthError("invalid_credentials", "Email hoặc mật khẩu không đúng")
+INVALID_LOGIN = "Email hoặc mật khẩu không đúng"
 
-    if parent is None:
-        try:
-            ph.verify(_DUMMY_HASH, password)
-        except VerificationError:
-            pass
-        _audit(db, "auth.login_failed", None, ip, "unknown email")
-        db.commit()
-        raise generic
 
-    if parent.locked_until and parent.locked_until > now:
-        _audit(db, "auth.login_blocked", parent.id, ip, None)
+def check_not_locked(db: Session, parent: Parent, ip: str | None) -> None:
+    if parent.locked_until and parent.locked_until > utcnow():
+        audit(db, "auth.login_blocked", parent.id, ip, None)
         db.commit()
         until = parent.locked_until.replace(tzinfo=UTC).astimezone(VN_TZ)
         raise AuthError(
             "locked", f"Tài khoản tạm khóa do nhập sai nhiều lần, thử lại sau {until:%H:%M}"
         )
 
+
+def count_failure(db: Session, parent: Parent, ip: str | None, action: str) -> None:
+    parent.failed_logins += 1
+    audit(db, action, parent.id, ip, f"lần {parent.failed_logins}")
+    if parent.failed_logins >= MAX_FAILED_LOGINS:
+        parent.locked_until = utcnow() + LOCKOUT
+        parent.failed_logins = 0
+        audit(db, "auth.lockout", parent.id, ip, "khóa 15 phút")
+    db.commit()
+
+
+def clear_failures(parent: Parent) -> None:
+    parent.failed_logins = 0
+    parent.locked_until = None
+
+
+def check_password(db: Session, parent: Parent, password: str, ip: str | None) -> None:
+    check_not_locked(db, parent, ip)
     try:
         ph.verify(parent.password_hash, password)
     except (VerifyMismatchError, InvalidHashError):
-        parent.failed_logins += 1
-        _audit(db, "auth.login_failed", parent.id, ip, f"lần {parent.failed_logins}")
-        if parent.failed_logins >= MAX_FAILED_LOGINS:
-            parent.locked_until = now + LOCKOUT
-            parent.failed_logins = 0
-            _audit(db, "auth.lockout", parent.id, ip, "khóa 15 phút")
-        db.commit()
-        raise generic from None
+        count_failure(db, parent, ip, "auth.login_failed")
+        raise AuthError("invalid_credentials", INVALID_LOGIN) from None
 
-    parent.failed_logins = 0
-    parent.locked_until = None
+
+def authenticate(db: Session, email: str, password: str, ip: str | None) -> Parent:
+    parent = db.scalar(select(Parent).where(Parent.email == normalize_email(email)))
+    if parent is None:
+        try:
+            ph.verify(_DUMMY_HASH, password)
+        except VerificationError:
+            pass
+        audit(db, "auth.login_failed", None, ip, "unknown email")
+        db.commit()
+        raise AuthError("invalid_credentials", INVALID_LOGIN)
+
+    check_password(db, parent, password, ip)
+    # Còn bước nhập mã thì chưa xóa bộ đếm, nếu không người biết mật khẩu sẽ đoán mã được mãi
+    if not parent.totp_secret:
+        clear_failures(parent)
     if ph.check_needs_rehash(parent.password_hash):
         parent.password_hash = ph.hash(password)
     db.commit()
@@ -130,7 +146,7 @@ def create_session(db: Session, parent: Parent, ip: str | None) -> tuple[str, We
         expires_at=now + SESSION_TTL,
     )
     db.add(session)
-    _audit(db, "auth.login", parent.id, ip, None)
+    audit(db, "auth.login", parent.id, ip, None)
     db.commit()
     return token, session
 
@@ -145,7 +161,7 @@ def get_session(db: Session, token: str | None) -> WebSession | None:
 
 
 def destroy_session(db: Session, session: WebSession, ip: str | None) -> None:
-    _audit(db, "auth.logout", session.parent_id, ip, None)
+    audit(db, "auth.logout", session.parent_id, ip, None)
     db.delete(session)
     db.commit()
 

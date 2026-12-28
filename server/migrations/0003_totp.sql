@@ -1,0 +1,3 @@
+ALTER TABLE parents ADD COLUMN totp_secret VARCHAR(255);
+
+ALTER TABLE parents ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0;
