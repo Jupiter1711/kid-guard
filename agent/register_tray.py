@@ -74,7 +74,7 @@ def register():
     action.Path = str(interpreter)
     action.Arguments = f'"{Path(__file__).with_name("tray.py").resolve()}"'
     scheduler.GetFolder("\\").RegisterTaskDefinition(
-        "OpenGuardKidsTray", task, TASK_CREATE_OR_UPDATE, user, "", TASK_LOGON_INTERACTIVE_TOKEN
+        "OpenGuardKidsTray", task, TASK_CREATE_OR_UPDATE, user, None, TASK_LOGON_INTERACTIVE_TOKEN
     )
 
 
