@@ -267,7 +267,7 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | Ngừng thu thập | Trang chính → **Gỡ** máy |
 | Xóa tài khoản và mọi dữ liệu của gia đình | Nhờ admin của server xóa ở trang `/admin` |
 
-Nút xóa bỏ ngay mọi thứ trong `events`, `daily_usage`, `child_requests`, `device_security_log` và `device_status`, rồi ra lệnh cho máy của con xóa bộ đệm. Sự kiện cũ gửi lên muộn cũng bị từ chối. Hồ sơ, luật, máy đã ghép và nhật ký thay đổi được giữ lại.
+Nút xóa bỏ ngay mọi thứ trong `events`, `daily_usage`, `child_requests`, `device_security_log` và `device_status`, rồi ra lệnh cho máy của con xóa bộ đệm. Sự kiện cũ gửi lên muộn cũng bị từ chối. Hồ sơ, luật, máy đã ghép và nhật ký thay đổi được giữ lại. Máy của con cũng giữ số giây đã dùng hôm nay để tính tiếp hạn mức, nên tổng thời gian của hôm nay sẽ hiện lại trên báo cáo.
 
 Tệp CSV chứa đúng số liệu trên trang báo cáo, không có lời nhắn, email hay địa chỉ IP. Tệp nằm trên máy của phụ huynh nên nút xóa và hạn 90 ngày không áp dụng cho nó, phụ huynh tự xóa.
 
@@ -277,8 +277,9 @@ Xóa tài khoản thì bỏ ngay mọi thứ ở mục 3 của gia đình đó: 
 
 - Phụ huynh chưa tự xóa được tài khoản của mình, phải nhờ admin.
 - Xóa tài khoản chỉ xóa dữ liệu trên server. Máy của con ngừng kết nối nhưng vẫn giữ luật cũ và bộ đệm, đến khi được ghép lại hoặc gỡ ứng dụng.
-- Agent chưa làm lệnh xóa bộ đệm (`wipe_data`), và chưa tự xóa yêu cầu cũ của trẻ trên máy.
-- Agent chưa ghim chứng chỉ TLS, nên bản demo với agent còn chạy HTTP trong mạng máy ảo.
-- Mục 4 viết theo nhánh `feature/tray-recovery` và `feature/dns-sprint2`. Hai nhánh này vào `main` thì kiểm lại.
+- Máy của con tắt quá 24 giờ sau khi bấm xóa thì không nhận được lệnh xóa bộ đệm. Sự kiện cũ gửi lên vẫn bị từ chối, nhưng yêu cầu cũ của trẻ còn nằm trên máy đó.
+- Agent chưa tự xóa yêu cầu cũ của trẻ trên máy theo thời gian, chỉ xóa khi phụ huynh bấm nút xóa.
+- Agent đã ghim chứng chỉ TLS, nhưng chỉ kết nối được khi Windows trên máy của con cũng tin chứng chỉ đó. Chưa có tệp `server_tls.pem` thì agent chỉ dùng HTTP với `127.0.0.1`, `localhost` và `10.0.2.2`, tức bản demo trong máy ảo.
+- Dòng "Tên miền vừa bị chặn" ở mục 4 viết theo phần DNS chưa vào `main`. Phần đó vào thì kiểm lại.
 
 Thêm, đổi hoặc bỏ cột trong `server/models.py` thì phải sửa mục 3. `tests/test_privacy_doc.py` sẽ báo lỗi nếu quên.
