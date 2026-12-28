@@ -5,6 +5,7 @@ from server.crud import get_child_of_parent
 from server.models import (
     AuditLog,
     ChildRequest,
+    Command,
     DailyUsage,
     Device,
     DeviceSecurityLog,
@@ -66,6 +67,19 @@ def test_wipe_clears_server_and_tells_agent(client, db, device, two_families):
     assert send(client, device, late).json()["rejected"][0]["reason"] == "wiped"
     assert sync(client, device, ask).json()["responses"][0]["state"] == "rejected"
     assert db.query(Event).count() == db.query(ChildRequest).count() == 0
+
+
+def test_wipe_waits_for_a_device_that_was_off(client, db, device, two_families):
+    a, _ = two_families
+    client.post(f"/api/v1/devices/{device['device_id']}/commands", json={"type": "lock_now"})
+    privacy.wipe_child(db, get_child_of_parent(db, a.id, device["child_id"]), a.id, None)
+    for command in db.query(Command):
+        command.created_at -= timedelta(days=29)
+    db.commit()
+
+    (wipe,) = beat(client, device).json()["commands"]  # lệnh khóa cũ thì đã hết hạn
+    assert wipe["type"] == "wipe_data"
+    assert beat(client, device, acked_commands=[wipe["id"]]).json()["commands"] == []
 
 
 def test_wipe_leaves_siblings_alone(client, db, device, two_families):

@@ -7,7 +7,7 @@ WebSocket (mục 4d) đẩy đúng nội dung này ngay khi có lệnh mới.
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from server import events
@@ -42,7 +42,8 @@ def pending_payload(db: Session, device: Device, now: datetime) -> dict:
         .where(
             Command.device_id == device.id,
             Command.acked_at.is_(None),
-            Command.created_at > now - COMMAND_TTL,
+            # Lệnh xóa không hết hạn: máy tắt lâu ngày bật lại vẫn phải xóa bộ đệm
+            or_(Command.created_at > now - COMMAND_TTL, Command.type == "wipe_data"),
         )
         .order_by(Command.id)
     ).all()
