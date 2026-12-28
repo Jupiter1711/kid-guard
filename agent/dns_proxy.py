@@ -464,13 +464,13 @@ def load_cached_policy(path: Path | None = None) -> bool:
     return False
 
 
-def poll_policy():
+def poll_policy(*, persist: bool = False):
     while True:
         try:
             # SERVER comes from our own config (http/https only); replaced in G2
             with urllib.request.urlopen(f"{SERVER}/policy", timeout=5) as response:  # noqa: S310
                 policy = json.loads(response.read().decode("utf-8"))
-            apply_policy(policy, persist=True)
+            apply_policy(policy, persist=persist)
         except (OSError, ValueError) as error:
             log(f"cannot reach server ({error}), keeping last policy")
         time.sleep(POLL_SECONDS)
@@ -685,7 +685,7 @@ def main():
         f"default blocked categories={sorted(blocked_categories)}"
     )
     load_cached_policy()
-    threading.Thread(target=poll_policy, daemon=True).start()
+    threading.Thread(target=poll_policy, kwargs={"persist": True}, daemon=True).start()
     web = ThreadingHTTPServer((SINKHOLE, BLOCK_PAGE_PORT), BlockPage)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     sockets = bind_dns_sockets()

@@ -3,18 +3,20 @@ import json
 import os
 import threading
 import time
-import tkinter as tk
 import urllib.request
-from datetime import date
+from datetime import datetime
 from pathlib import Path
+
+if __package__:
+    from .heartbeat import apply_commands
+    from .time_policy import VIETNAM, TimePolicy
+else:
+    from heartbeat import apply_commands
+    from time_policy import VIETNAM, TimePolicy
 
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
 POLL_SECONDS = 10
-IDLE_LIMIT = 300
-GRACE_SECONDS = 60
-RELOCK_SECONDS = 5
-WARN_AT = (600, 300, 60)
 
 GREEN = "#2f6f4f"
 ORANGE = "#b26a00"
@@ -50,18 +52,17 @@ def lock_screen():
     user32.LockWorkStation()
 
 
-def load_state():
+def load_state(path=STATE_FILE):
     try:
-        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
-def save_state(state):
-    try:
-        STATE_FILE.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
+def save_state(state, path=STATE_FILE):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
 
 
 def fetch_policy():
@@ -75,29 +76,156 @@ def format_time(seconds):
     return f"{minutes}:{secs:02d}"
 
 
-class Agent:
-    def __init__(self, root):
-        self.root = root
-        saved = load_state()
-        self.policy = saved.get("policy") or {
-            "version": 0,
-            "quota_minutes": 90,
-            "blocked_domains": [],
-        }
-        self.day = saved.get("day", date.today().isoformat())
+class Controller:
+    def __init__(self, saved):
+        self.stop = threading.Event()
+        self.notice = ""
+        self.alert_pending = False
+        self.policy = saved.get("policy")
+        try:
+            self.time_policy = TimePolicy.from_policy(self.policy)
+        except ValueError:
+            self.policy = {"version": 0, "quota_minutes": 90, "blocked_domains": []}
+            self.time_policy = TimePolicy.from_policy(self.policy)
+        self.day = saved.get("day", datetime.now(VIETNAM).date().isoformat())
+        self.latest_policy = None
+        self.commands = saved.get("commands", {})
         self.used = float(saved.get("used_seconds", 0))
         self.online = None
         self.warned = set()
         self.warn_text = ""
         self.over_since = None
-        self.locked_once = False
+        self.locked_once = bool(saved.get("locked_once"))
         self.last_tick = time.monotonic()
         self.last_save = 0.0
+
+    def poll_loop(self):
+        while not self.stop.is_set():
+            try:
+                policy = fetch_policy()
+                time_policy = TimePolicy.from_policy(policy)
+                self.latest_policy = policy, time_policy
+                self.online = True
+            except (OSError, ValueError):
+                self.online = False
+            self.stop.wait(POLL_SECONDS)
+
+    def step(self, locked, idle, local=None, commands=(), confirmed=()):
+        now = time.monotonic()
+        delta = now - self.last_tick
+        self.last_tick = now
+        latest = self.latest_policy
+        if latest and latest[0] != self.policy:
+            self.policy, self.time_policy = latest
+            self.warned.clear()
+            self.warn_text = ""
+        local = local or datetime.now(VIETNAM)
+        today = local.date().isoformat()
+        if today > self.day:
+            self.commands["bonus"] = 0
+            self.day, self.used = today, 0.0
+            midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+            delta = min(delta, (local - midnight).total_seconds())
+            self.warned.clear()
+            self.warn_text = ""
+            self.over_since = None
+            self.locked_once = False
+        if commands or confirmed:
+            apply_commands(self.commands, commands, confirmed)
+        idle_limit = self.time_policy.idle_limit_seconds
+        if not locked and delta < 5 and (idle_limit == 0 or idle < idle_limit):
+            self.used += delta
+        minutes, remaining, reason = self.time_policy.evaluate(
+            local, self.used, self.commands.get("bonus", 0)
+        )
+        disconnect = False
+        if self.commands.get("remote_lock"):
+            self.title, self.color = "Tạm khóa", RED
+            self.notice = "Phụ huynh đã tạm khóa máy."
+            return not locked
+        if reason == "outside_schedule":
+            self.title, self.color = "Ngoài lịch", RED
+            self.notice = "Khung nửa giờ này chưa được phép dùng máy."
+            disconnect = not locked
+            self.locked_once = remaining == 0
+            self.over_since = now if self.locked_once else None
+        elif reason == "allowed":
+            self.over_since = None
+            self.locked_once = False
+            self.show_remaining(remaining, minutes * 60)
+        else:
+            disconnect = self.enforce(now, locked)
+        return disconnect
+
+    def snapshot(self):
+        return {
+            "commands": self.commands,
+            "day": self.day,
+            "used_seconds": self.used,
+            "policy": self.policy,
+            "locked_once": self.locked_once,
+        }
+
+    def show_remaining(self, remaining, quota):
+        color = ORANGE if remaining <= 60 else GREEN
+        self.title, self.color = f"Còn {format_time(remaining)}", color
+        for minutes in self.time_policy.warn_before_minutes:
+            mark = minutes * 60
+            if quota > mark and remaining <= mark and mark not in self.warned:
+                self.warned.add(mark)
+                self.warn_text = f"Còn {minutes} phút nữa là hết giờ hôm nay."
+                self.alert_pending = True
+        self.notice = self.warn_text
+
+    def enforce(self, now, locked):
+        grace = self.time_policy.grace_seconds
+        self.title, self.color = "Hết giờ", RED
+        if locked:
+            if self.locked_once:
+                self.over_since = now
+            self.notice = "Đã hết giờ dùng máy hôm nay."
+            return False
+        if self.over_since is None:
+            self.over_since = now
+            self.alert_pending = True
+        timeout = 0 if self.locked_once else grace
+        left = timeout - (now - self.over_since)
+        if left > 0:
+            self.notice = f"Hết giờ rồi. Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé."
+        else:
+            self.locked_once = True
+            return True
+        return False
+
+
+class Agent(Controller):
+    def __init__(self, root):
+        super().__init__(load_state())
+        self.root = root
         self.build_ui()
         threading.Thread(target=self.poll_loop, daemon=True).start()
         self.tick()
 
+    def tick(self):
+        if self.step(is_locked(), idle_seconds()):
+            lock_screen()
+        self.big.config(text=self.title, fg=self.color)
+        self.message.config(text=self.notice)
+        if self.alert_pending:
+            self.alert()
+            self.alert_pending = False
+        self.show_footer(self.time_policy.evaluate(datetime.now(VIETNAM), self.used)[0])
+        if self.last_tick - self.last_save >= 5:
+            try:
+                save_state(self.snapshot())
+            except OSError:
+                self.net.config(text="Không lưu được thời gian sử dụng.")
+            self.last_save = self.last_tick
+        self.root.after(1000, self.tick)
+
     def build_ui(self):
+        import tkinter as tk
+
         root = self.root
         root.title("OpenGuard Kids")
         root.attributes("-topmost", True)
@@ -121,88 +249,15 @@ class Agent:
         self.net = tk.Label(frame, font=("Segoe UI", 9), fg="#555")
         self.net.pack(anchor="w")
 
-    def poll_loop(self):
-        while True:
-            try:
-                policy = fetch_policy()
-                if policy.get("version") != self.policy.get("version"):
-                    self.policy = policy
-                    self.warned.clear()
-                    self.warn_text = ""
-                    self.over_since = None
-                    self.locked_once = False
-                self.online = True
-            except (OSError, ValueError):
-                self.online = False
-            time.sleep(POLL_SECONDS)
-
-    def tick(self):
-        now = time.monotonic()
-        delta = now - self.last_tick
-        self.last_tick = now
-        today = date.today().isoformat()
-        if today != self.day:
-            self.day, self.used = today, 0.0
-            self.warned.clear()
-            self.warn_text = ""
-            self.over_since = None
-            self.locked_once = False
-        locked = is_locked()
-        if not locked and idle_seconds() < IDLE_LIMIT and delta < 5:
-            self.used += delta
-        quota = self.policy["quota_minutes"] * 60
-        remaining = quota - self.used
-        if remaining > 0:
-            self.over_since = None
-            self.locked_once = False
-            self.show_remaining(remaining, quota)
+    def show_footer(self, minutes):
+        web = self.policy.get("web", self.policy)
+        domains = web.get("blocked_domains", []) if isinstance(web, dict) else None
+        if isinstance(domains, list) and all(isinstance(name, str) for name in domains):
+            blocked = ", ".join(domains) or "chưa có"
         else:
-            self.enforce(now, locked)
-        self.show_footer()
-        if now - self.last_save >= 5:
-            save_state({"day": self.day, "used_seconds": self.used, "policy": self.policy})
-            self.last_save = now
-        self.root.after(1000, self.tick)
-
-    def show_remaining(self, remaining, quota):
-        color = ORANGE if remaining <= 60 else GREEN
-        self.big.config(text=f"Còn {format_time(remaining)}", fg=color)
-        for mark in WARN_AT:
-            if quota > mark and remaining <= mark and mark not in self.warned:
-                self.warned.add(mark)
-                self.warn_text = f"Còn {mark // 60} phút nữa là hết giờ hôm nay."
-                self.alert()
-        self.message.config(text=self.warn_text)
-
-    def enforce(self, now, locked):
-        self.big.config(text="Hết giờ", fg=RED)
-        if locked:
-            if self.locked_once:
-                self.over_since = now - GRACE_SECONDS + RELOCK_SECONDS
-            self.message.config(text="Đã hết giờ dùng máy hôm nay.")
-            return
-        if self.over_since is None:
-            self.over_since = now
-            self.alert()
-        left = GRACE_SECONDS - (now - self.over_since)
-        if left > 0:
-            if self.locked_once:
-                self.message.config(
-                    text=f"Hôm nay đã hết giờ. Máy sẽ khóa lại sau {int(left) + 1} giây."
-                )
-            else:
-                self.message.config(
-                    text=f"Hết giờ rồi. Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé."
-                )
-        else:
-            self.locked_once = True
-            lock_screen()
-
-    def show_footer(self):
-        domains = self.policy.get("blocked_domains", [])
-        blocked = ", ".join(domains) if domains else "chưa có"
+            blocked = "danh sách không hợp lệ"
         self.rule.config(
-            text=f"Bố mẹ cho phép {self.policy['quota_minutes']} phút/ngày · trang bị chặn: {blocked} · luật v{self.policy.get('version', 0)}"
+            text=f"Bố mẹ cho phép {minutes} phút hôm nay · Miền chặn theo luật: {blocked} · luật v{self.policy.get('version', 0)}"
         )
         if self.online is None:
             self.net.config(text="Đang kết nối tới server...")
@@ -219,6 +274,8 @@ class Agent:
 
 
 def main():
+    import tkinter as tk
+
     root = tk.Tk()
     Agent(root)
     root.mainloop()

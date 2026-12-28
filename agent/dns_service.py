@@ -25,7 +25,11 @@ from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from agent import dns_guard, dns_proxy
+if __package__:
+    from . import dns_guard, dns_proxy
+else:
+    import dns_guard
+    import dns_proxy
 
 DEFAULT_PUBKEY_FILE = Path(__file__).resolve().with_name("server_pub.pem")
 _ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -436,6 +440,7 @@ class DNSProxyRuntime:
         self.http_server: ThreadingHTTPServer | None = None
         self._threads: list[threading.Thread] = []
         self._started = False
+        self._verified_version: int | None = None
 
     def apply_signed_envelope(
         self,
@@ -445,15 +450,26 @@ class DNSProxyRuntime:
         expected_child_id: int | None = None,
     ) -> tuple[str, bool]:
         """Điểm nối trực tiếp cho Agent Service của Minh truyền gói policy đã ký sang DNS Proxy."""
+        baseline = (
+            self._verified_version
+            if self._verified_version is not None
+            else dns_proxy.policy_version
+        )
         verdict, policy = verify_signed_policy_envelope(
             envelope,
             public_key_pem=public_key_pem,
             expected_child_id=expected_child_id,
-            current_version=dns_proxy.policy_version,
+            current_version=baseline,
         )
-        if verdict == "accept" and policy is not None:
+        if policy is not None and (
+            verdict == "accept" or (verdict == "unchanged" and self._verified_version is None)
+        ):
+            if self._verified_version is None and dns_proxy.policy_version == policy["version"]:
+                dns_proxy.policy_version = None
             applied = dns_proxy.apply_policy(policy, persist=True, cache_path=self.cache_path)
-            return verdict, applied
+            if applied:
+                self._verified_version = policy["version"]
+                return "accept", True
         return verdict, False
 
     def _sync_loop(self) -> None:

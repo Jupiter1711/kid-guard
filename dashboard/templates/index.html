@@ -18,12 +18,21 @@
   <h1>Luật dùng máy của con</h1>
   <p class="muted">Phiên bản luật hiện tại: <b>{{ policy.version }}</b> · <a href="/policy">xem dạng JSON</a></p>
 
+  {% set domains = (policy.web.blocked_domains or []) if policy.web is mapping else (policy.blocked_domains or []) %}
   <form method="post" action="/">
+    {% if policy.time is mapping %}
+    <label for="quota_weekday_min">Thời gian được dùng thứ Hai – thứ Sáu (phút)</label>
+    <input id="quota_weekday_min" name="quota_weekday_min" type="number" min="0" max="1440" value="{{ policy.time.quota_weekday_min }}" required>
+
+    <label for="quota_weekend_min">Thời gian được dùng cuối tuần (phút)</label>
+    <input id="quota_weekend_min" name="quota_weekend_min" type="number" min="0" max="1440" value="{{ policy.time.quota_weekend_min }}" required>
+    {% else %}
     <label for="quota">Thời gian được dùng mỗi ngày (phút)</label>
     <input id="quota" name="quota_minutes" type="number" min="1" max="1440" value="{{ policy.quota_minutes }}" required>
+    {% endif %}
 
     <label for="domains">Tên miền bị chặn (mỗi dòng một tên miền)</label>
-    <textarea id="domains" name="blocked_domains" placeholder="example.com">{{ policy.blocked_domains | join('\n') }}</textarea>
+    <textarea id="domains" name="blocked_domains" placeholder="example.com">{{ domains | join('\n') }}</textarea>
 
     <button type="submit">Lưu luật</button>
   </form>

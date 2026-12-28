@@ -46,6 +46,10 @@ python C:\ogk\agent\agent.py
 
 Agent đọc luật từ `http://10.0.2.2:8000` mỗi 10 giây. Đổi địa chỉ server bằng biến môi trường `OGK_SERVER`.
 
+Agent dùng giờ Việt Nam (UTC+7). Với policy có `time`, Agent chọn `quota_weekday_min` từ thứ Hai đến thứ Sáu và `quota_weekend_min` vào thứ Bảy, Chủ nhật. Mỗi hàng của `schedule` gồm 48 ô nửa giờ, theo thứ tự từ 00:00. Ô `0` khóa ngay ở lần kiểm tra tiếp theo, ô `1` cho dùng trong quota. Khi hết quota, Agent dùng `grace_sec` (mặc định 60 giây). Với `idle_limit_sec` dương, Agent dừng đếm khi idle đạt ngưỡng (mặc định 300 giây). Giá trị 0 cho phép đếm suốt thời gian phiên mở khóa. Các mốc trong `warn_before_min` tính bằng phút còn lại (mặc định 10, 5, 1). Danh sách rỗng tắt cảnh báo trước giờ. Dashboard hiển thị hai quota riêng khi có `time`. Với luật demo, một quota chung áp dụng cả tuần.
+
+Nếu chép Agent thủ công vào Windows, chép cả `agent.py` và `time_policy.py` vào cùng thư mục. Có thể kiểm tra các mốc lịch trên Ubuntu từ gốc repo bằng `.venv/bin/python -m unittest discover -s tests`.
+
 ## Chạy DNS proxy trong máy ảo
 
 DNS proxy chặn tên miền theo luật của server, kể cả tên miền con. Tên miền bị chặn được trả về `127.0.0.2`, nơi proxy phục vụ một trang giải thích lý do chặn. Không cần cài thêm thư viện.
@@ -69,3 +73,55 @@ python -m pytest
 ```
 
 Đặc tả API: [docs/API.md](docs/API.md)
+
+### Chạy service trên Windows 10/11 trong VM
+
+Dùng Python 3.11 cài cho mọi người dùng. Chạy trình cài và đăng ký khay bằng cùng bản Python toàn máy, ngoài môi trường ảo. Trong CMD quản trị, cài pywin32 và chép mã đã duyệt vào thư mục chỉ quản trị viên được sửa. Không chạy service từ thư mục chia sẻ hoặc thư mục trẻ có quyền ghi.
+
+```bat
+python -m pip install -r C:\ogk\agent\requirements.txt
+mkdir "%ProgramFiles%\OpenGuardKids"
+copy C:\ogk\agent\*.py "%ProgramFiles%\OpenGuardKids\"
+copy C:\ogk\agent\categories.csv "%ProgramFiles%\OpenGuardKids\"
+copy C:\ogk\agent\server_pub.pem "%ProgramFiles%\OpenGuardKids\"
+copy C:\ogk\agent\install-service.cmd "%ProgramFiles%\OpenGuardKids\"
+cd /d "%ProgramFiles%\OpenGuardKids"
+install-service.cmd
+sc.exe query OpenGuardKids
+sc.exe qfailure OpenGuardKids
+```
+
+Khi SQLite đang bận lúc khởi động, service tạm ngắt riêng phiên `be` và tự thử lại. Sau khi đọc được dữ liệu, service áp dụng luật và hạn mức đã lưu.
+
+Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu trạng thái trong SQLite. Khi ngoài lịch hoặc hết ân hạn, service ngắt phiên bằng WTSDisconnectSession. Nếu đăng nhập lại khi đã hết giờ, service ngắt lại ở lần kiểm tra tiếp theo (mỗi giây). Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
+
+Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Task Scheduler mở khay qua tác vụ `OpenGuardKidsTray` khi `be` đăng nhập, bằng quyền thông thường. Gỡ tác vụ bằng `schtasks.exe /Delete /TN OpenGuardKidsTray` khi gỡ service. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
+
+Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules` và hiện lý do qua khay. Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
+
+### Ghép đôi service với API v1
+
+Service lưu SQLite ở `%ProgramData%\OpenGuardKids\agent.db`. Trước lần chạy đầu, nếu cần chuyển quota cũ, quản trị viên kiểm tra và chép `service-state.json` hoặc `state.json` vào thư mục cài. Giữ bản gốc để có thể khôi phục.
+
+Khi server có API v1, dừng service, chép khóa công khai `server_pub.pem` đã xác minh vào thư mục cài rồi chạy `python device.py` tại đó bằng CMD quản trị. Nhập địa chỉ server và mã ghép. Lệnh tự khởi động lại service. Sau khi nhận token, phiên be bị ngắt cho tới khi service tải và xác minh luật đầu tiên. Nếu mất mạng, service tự thử lại. Nếu token bị thu hồi trước khi có luật, quản trị viên dừng service và chạy lại lệnh với mã mới cho cùng trẻ. Kiểm tra đúng hồ sơ trước khi nhập vì server có thể dùng mã ngay cả khi Agent từ chối hồ sơ khác. HTTP chỉ dành cho demo local hoặc NAT của VM. Máy đã ghép chỉ nhận policy ký đúng cho trẻ. Khi bị thu hồi, giữ luật đã lưu. Nếu đổi trẻ, quản trị viên cần lưu trữ riêng DB cũ trước khi ghép mới.
+
+Đường dẫn dự kiến `POST /api/v1/events/batch` nhận `events` và trả `accepted_ids`. Server cần chống trùng theo thiết bị và `event_id`. Khi thiếu xác nhận, Agent giữ sự kiện để thử lại.
+
+Sau khi ghép, service gửi heartbeat mỗi 60 giây, lấy giờ server cộng thời gian monotonic và ghi sự kiện khi lệch quá 120 giây. Nếu khởi động lại khi offline, Agent dùng mốc đã lưu và đợi server xác nhận trước khi sang ngày mới. Lệnh mở khóa từ phụ huynh chỉ bỏ khóa từ xa, lịch và quota vẫn áp dụng.
+
+Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.
+
+Hai mục minh bạch trong menu khay hiển thị thời gian đã dùng, trạng thái quota, số lần bị chặn theo nhãn và giải thích dữ liệu lưu/gửi. Có thể xem khi mất mạng. Không lưu danh sách ứng dụng được phép đã mở.
+
+Nếu khay không còn gửi tín hiệu, service yêu cầu Task Scheduler mở lại trong phiên trẻ. Sau 3 lỗi trong 120 giây, service dừng cả việc ghi lịch sử hoạt động lẫn việc gửi heartbeat, tiếp tục áp dụng quota và chặn ứng dụng, đồng thời xếp cảnh báo `tray_failure` để gửi qua API sự kiện. Khi khay ổn định lại 120 giây, service tiếp tục ghi hoạt động. ACL thư mục SQLite chỉ cấp toàn quyền cho SYSTEM và Administrators. Kiểm tra bằng `icacls "%ProgramData%\OpenGuardKids"`.
+
+Trong thời gian tạm dừng, Agent vẫn tải luật, gửi cảnh báo lỗi khay và chuyển yêu cầu do trẻ chủ động tạo nếu server hỗ trợ. Các sự kiện hoạt động trước đó nằm trong SQLite đến khi giám sát hoạt động lại. Agent chỉ xóa những ID server xác nhận. Bộ đếm quota vẫn chạy để thực thi luật. Giờ server và lệnh của phụ huynh (kể cả cộng phút đã duyệt) phải chờ heartbeat hoạt động lại.
+
+Nếu trẻ không thể đăng nhập đủ lâu để khay phục hồi, mở CMD bằng quyền Administrator trong phiên phụ huynh và chạy khi service đang hoạt động.
+
+```bat
+cd /d "%ProgramFiles%\OpenGuardKids"
+python recovery.py
+```
+
+Nếu SQLite vẫn bận sau 4 lần thử, chạy lại lệnh khi cơ sở dữ liệu hết bận. Lệnh yêu cầu bật lại giám sát và gửi lại heartbeat, không tự cấp phút hay gỡ khóa chờ luật. Nếu chưa có phiên trẻ, khay sẽ mở khi trẻ đăng nhập. Khi nâng cấp cài đặt cũ, chạy lại `python register_tray.py` bằng quyền quản trị từ thư mục cài để thay thế khay bị treo khi tác vụ chạy lại.
