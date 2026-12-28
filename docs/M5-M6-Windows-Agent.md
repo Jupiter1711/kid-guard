@@ -56,3 +56,11 @@ Ví dụ, nhận 08:00:00 rồi chạy 90 giây. Dù chỉnh Windows lùi ba gi�
 - Chế độ demo chưa ghép chỉ dùng đồng hồ máy. Không dùng chế độ này để kết luận về đồng bộ server.
 
 Kiểm tra lặp lại bằng `python -m pytest -q tests/test_agent_heartbeat.py tests/test_service.py`. Các ca mô phỏng gồm lùi ba giờ, lệch 119/120/121 giây, reboot khi offline qua nửa đêm, nhận luật đầu tiên và khôi phục D7. Khi thử trực tiếp với thiết bị ghép, ghi mốc heartbeat, số phút trước và sau khi lùi giờ, số sự kiện và thời gian phục hồi. Trả đồng hồ VM về đúng giờ ngay sau phép thử.
+
+### Kết quả M6 ngày 29/12/2026
+
+Trên Linux, chạy server Uvicorn và dashboard trên localhost với SQLite tạm. Agent ghép bằng mã của dashboard, kiểm tra chữ ký luật và nhận giờ qua API v1. Mô phỏng phiên Windows đang mở, tín hiệu tray và thao tác ngắt phiên. Chỉ thay giá trị giờ hệ thống truyền vào vòng lặp service, giữ nguyên đồng hồ monotonic.
+
+Khi lùi giờ 3 tiếng qua nửa đêm, ngày tính quota vẫn là 29/12. Thời gian đã dùng tăng từ 130,01 lên 133,01 giây sau ba nhịp. Hàng đợi ghi một sự kiện `clock_changed` với độ lệch −10.799 giây sau khi lấy phần nguyên. Khi trả giờ về bình thường, Agent không cấp lại quota. Kiểm thử tự động xác nhận độ lệch 119 và 120 giây không cảnh báo, 121 giây có cảnh báo.
+
+Cùng lượt chạy, từ khi gửi yêu cầu trên dashboard đến khi server ghi xác nhận mất 0,96 giây cho khóa ngay, 2,02 giây cho mở khóa và 2,02 giây cho cộng 15 phút. Đây là một lần đo mỗi lệnh trên localhost. Thời gian ngắt phiên Windows thực tế cần đo riêng.
