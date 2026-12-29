@@ -59,6 +59,14 @@ def test_names_from_the_device_cannot_become_excel_formulas(client, child, devic
     assert names == {"'" + name for name in child_made}
 
 
+def test_csv_skips_windows_background_programs(client, child, device):
+    names = ("MSEdgeWebView2.exe", "Widgets.exe", "msedge.exe")
+    send(client, device, *(event("app_stop", subject=n, duration_sec=600) for n in names))
+    _, rows = download(client, child)
+    apps = [row[1] for row in rows if row[0] == "Ứng dụng dùng nhiều nhất"]
+    assert apps == ["msedge.exe"]
+
+
 def test_empty_week_still_downloads(client, child):
     _, rows = download(client, child)
     assert ["Thời gian dùng máy", "Tổng 7 ngày", "0", "phút"] in rows

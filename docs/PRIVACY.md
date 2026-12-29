@@ -53,6 +53,8 @@ Server dọn dữ liệu quá hạn lúc khởi động và mỗi 6 giờ. "Theo
 
 Ứng dụng và tên miền chỉ được ghi vào đây khi con đang đăng nhập và máy đã ghép. DNS lọc cho cả máy, nên phụ huynh dùng tài khoản khác trên máy đó cũng bị chặn, nhưng không bị ghi vào báo cáo của con.
 
+Top 10 ứng dụng trên báo cáo bỏ qua vài chương trình Windows tự chạy nền (như `onedrive.exe`, `widgets.exe`), nhưng bảng này vẫn ghi chúng.
+
 #### `daily_usage`
 
 | Trường | Mục đích | Lưu | Ai xem được |

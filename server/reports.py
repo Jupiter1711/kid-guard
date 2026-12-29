@@ -27,6 +27,29 @@ WEEKS = 8
 TOP = 10
 SECURITY_LIMIT = 20
 
+# Chương trình Windows tự chạy nền, không phải trẻ mở. Top ứng dụng bỏ qua các tên này,
+# bảng events vẫn giữ nguyên. Muốn bỏ thêm thì ghi thêm một dòng, viết chữ thường.
+BACKGROUND_APPS = (
+    "defendersessionhelper.exe",
+    "filecoauth.exe",
+    "filesyncconfig.exe",
+    "gamebar.exe",
+    "gamebarftserver.exe",
+    "identity_helper.exe",
+    "msedgewebview2.exe",
+    "onedrive.exe",
+    "onedrive.sync.service.exe",
+    "onedrivesetup.exe",
+    "onedrivestandaloneupdater.exe",
+    "openconsole.exe",
+    "storedesktopextension.exe",
+    "widgets.exe",
+    "widgetservice.exe",
+    "windowspackagemanagerserver.exe",
+    "xboxgamebarwidgets.exe",
+    "xboxpcappft.exe",
+)
+
 SECURITY_TEXT = {
     "clock_changed": "Đồng hồ Windows bị chỉnh",
     "tray_failure": "Biểu tượng OpenGuard bị tắt nhiều lần",
@@ -123,11 +146,11 @@ def build(db: Session, child_id: int, range_key: str, today: date | None = None)
     since, until = day_start_utc(first_day), day_start_utc(today + timedelta(days=1))
     in_range = (Event.child_id == child_id, Event.ts >= since, Event.ts < until)
 
-    def top(kind: str, measure):
+    def top(kind: str, measure, *conditions):
         return _ranked(
             db.execute(
                 select(Event.subject, measure)
-                .where(*in_range, Event.type == kind, Event.subject.is_not(None))
+                .where(*in_range, Event.type == kind, Event.subject.is_not(None), *conditions)
                 .group_by(Event.subject)
                 .having(measure > 0)
                 .order_by(measure.desc(), Event.subject)
@@ -166,7 +189,11 @@ def build(db: Session, child_id: int, range_key: str, today: date | None = None)
         "today": today_summary(db, child_id, today),
         "columns": columns,
         "total": sum(c["seconds"] for c in columns),
-        "top_apps": top("app_stop", func.sum(Event.duration_sec)),
+        "top_apps": top(
+            "app_stop",
+            func.sum(Event.duration_sec),
+            func.lower(Event.subject).not_in(BACKGROUND_APPS),
+        ),
         "top_domains": top("domain_query", func.count()),
         "blocked_apps": top("blocked_app", func.count()),
         "blocked_domains": top("blocked_domain", func.count()),
