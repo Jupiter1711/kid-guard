@@ -183,7 +183,7 @@ REASON_LABELS_VI: dict[str, str] = {
     "blocked_domains": "Bố mẹ đã thêm trang này vào danh sách chặn",
     "category:social": "Thuộc nhóm Mạng xã hội bố mẹ đang tạm chặn",
     "category:game": "Thuộc nhóm Trò chơi trực tuyến bố mẹ đang tạm chặn",
-    "category:adult": "Thuộc nhóm nội dung chưa phù hợp với lứa tuổi của em",
+    "category:adult": "Bố mẹ tạm chặn vì nội dung chưa phù hợp với lứa tuổi của em",
     "category:entertainment": "Thuộc nhóm Giải trí bố mẹ đang tạm chặn",
     "category:unknown": "Trang web chưa được phân loại theo luật của bố mẹ",
 }
