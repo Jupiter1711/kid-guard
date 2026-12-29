@@ -282,7 +282,7 @@ def test_app_duration_and_pause_do_not_count_hidden_time(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "active_child", child)
     scans = iter([True, True, True, False, False])
 
-    def scan(session, rules, current, running):
+    def scan(session, rules, current, running, closed):
         if next(scans) and running is not None:
             running.add("editor.exe")
         return ()
@@ -319,7 +319,7 @@ def test_missing_app_rules_and_policy_refresh_preserve_open_app(monkeypatch):
     controller.paused.is_set.return_value = False
     monkeypatch.setattr(service, "active_child", lambda: (8, 0))
 
-    def scan(session, rules, current, running):
+    def scan(session, rules, current, running, closed):
         running.add("editor.exe")
         if controller.policy["version"] == 2:
             controller.policy = {"version": 3}
@@ -408,7 +408,7 @@ def test_app_duration_excludes_idle_and_reports_blocked_filename(monkeypatch, tm
     monkeypatch.setattr(service, "active_child", lambda: (8, next(idle)))
     monkeypatch.setattr(service, "time", Mock(monotonic=Mock(side_effect=[0, 1, 61, 161, 165])))
 
-    def scan(session, rules, current, running):
+    def scan(session, rules, current, running, closed):
         running.add("editor.exe")
         if not controller.app_notice:
             yield "game.exe", "Đã chặn trò chơi"
@@ -455,7 +455,7 @@ def test_sleep_across_midnight_keeps_usage_on_its_original_day(tmp_path, monkeyp
         writes.event_time = start + timedelta(seconds=tick)
         return False
 
-    def scan(session, rules, current, running):
+    def scan(session, rules, current, running, closed):
         running.add("editor.exe")
         return ()
 
@@ -588,7 +588,7 @@ def test_wipe_drops_buffered_history_and_open_app_duration(tmp_path, monkeypatch
     monkeypatch.setattr(service, "active_child", lambda: (8, 0))
     scans = iter([1, 2, 3])
 
-    def scan(session, rules, current, running):
+    def scan(session, rules, current, running, closed):
         if next(scans) == 2:
             writes.discard_activity()
             writes.settings["usage"] = {"used_seconds": 42}

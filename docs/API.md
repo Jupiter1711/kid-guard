@@ -72,6 +72,26 @@ Máy bị khóa khi **hết quota HOẶC** đang ở khung `0` của lịch.
 | `action` | `"block"` \| `"allow"` | `allow` ưu tiên hơn `block` bất kể thứ tự. Không khớp luật nào thì cho chạy |
 | `label` | str | Tên hiển thị trong cửa sổ giải thích lý do |
 
+Bảng trên là từng dòng của `apps.rules`. Hạn mức theo nhóm nằm ở `apps.groups`, chỉ có mặt khi phụ huynh đã tạo nhóm:
+
+```json
+"groups": [
+  {"name": "Học tập", "minutes": null, "apps": ["winword.exe"]},
+  {"name": "Trò chơi", "minutes": 45, "apps": ["game.exe", "roblox.exe"]}
+]
+```
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `name` | str | Tên nhóm, không trùng nhau |
+| `minutes` | int 1–1440, hoặc `null` | Số phút mỗi ngày của nhóm. `null` là không giới hạn riêng |
+| `apps` | list[str], chữ thường | Tên tệp thực thi. Mỗi tệp chỉ nằm trong một nhóm |
+
+- Mỗi nhóm có một bộ đếm riêng, về 0 khi sang ngày mới. Bộ đếm chạy khi có ít nhất một ứng dụng của nhóm đang mở (kể cả thu nhỏ) và trẻ đang dùng máy.
+- Hết phút thì agent chỉ đóng ứng dụng của nhóm đó và gửi `blocked_app`. Máy không khóa, nhóm khác không bị ảnh hưởng. Luật `allow` không vượt được hạn mức nhóm.
+- Hạn mức cả ngày và lịch ở 1.1 vẫn áp dụng cho mọi nhóm, kể cả nhóm không giới hạn. `add_minutes` chỉ cộng vào hạn mức cả ngày.
+- Agent nhận nhóm theo tên tệp, nên đổi tên tệp thì thoát khỏi hạn mức nhóm nhưng vẫn tính vào hạn mức cả ngày.
+
 ### 1.3. `web` (Thịnh)
 
 | Trường | Kiểu | Ý nghĩa |
@@ -571,5 +591,6 @@ Máy đã ghép dùng heartbeat và `GET /api/v1/policy`. Khi không cần chạ
 - 29/12 — agent đã mở WebSocket và làm `wipe_data`; viết lại mục 4g theo `main`. API không đổi (Thắng).
 - 29/12 — `wipe_data` không còn hết hạn sau 24 giờ. Agent không phải sửa (Thắng).
 - 29/12 — phần DNS đã gửi `blocked_domain`, viết lại mục 4g và 6 theo `main`. API không đổi (Thắng).
+- 29/12 — hạn mức theo nhóm ứng dụng: thêm `apps.groups` (1.2). Agent cũ bỏ qua trường này (Thắng).
 - 29/12 — phần DNS đã gửi `domain_query` (rút gọn miền cấp 2, chống lặp 5 phút), xóa bộ đệm bộ nhớ DNS khi nhận `wipe_data` và khóa kín `/__ogk__/blocked-events` khi không cấu hình `OGK_LOCAL_TOKEN` (Thịnh).
 - 29/12 — gỡ cài đặt bằng mật khẩu phụ huynh: thêm `POST /api/v1/uninstall` (3.5) và `agent/uninstall.py` (Thắng).

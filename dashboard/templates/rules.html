@@ -10,7 +10,7 @@
     .week input { appearance: none; display: block; width: 100%; height: 22px; border: 0; border-radius: 3px; background: #e4e4e4; cursor: pointer; padding: 0; }
     .week input:checked { background: var(--series); }
     .key { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin: 0 4px 0 12px; }
-    .app { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+    .app, .group { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
     .bar-bottom { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding: 12px 0; margin-top: 24px; }
     .bar-bottom button { margin: 0; }
     #summary { list-style: none; padding: 0; font-size: 14px; }
@@ -108,6 +108,22 @@
     <button type="button" class="small quiet" id="add-app" hidden style="margin-top: 12px">Thêm ứng dụng</button>
     <p class="muted">Muốn bỏ một luật ứng dụng thì xóa trống tên tệp và mã SHA-256.</p>
 
+    <h2>Hạn mức theo nhóm ứng dụng</h2>
+    <p class="muted">Mỗi nhóm có đồng hồ riêng, chạy khi ứng dụng trong nhóm đang mở. Hết phút thì chỉ các ứng dụng của nhóm đó bị đóng. Hạn mức cả ngày và lịch tuần ở trên vẫn áp dụng cho mọi nhóm.</p>
+    <div id="groups">
+      {% for group in view.groups + [{"name": "", "minutes": "", "apps": ""}] %}
+      <div class="group">
+        <div class="pair">
+          <label>Tên nhóm<input name="group_name" maxlength="100" placeholder="Trò chơi" value="{{ group.name }}"></label>
+          <label>Phút mỗi ngày (để trống là không giới hạn)<input name="group_minutes" type="number" inputmode="numeric" min="1" max="1440" value="{{ group.minutes }}"></label>
+        </div>
+        <label>Tên tệp, cách nhau bằng dấu phẩy<input name="group_apps" placeholder="game.exe, roblox.exe" autocapitalize="none" spellcheck="false" value="{{ group.apps }}"></label>
+      </div>
+      {% endfor %}
+    </div>
+    <button type="button" class="small quiet" id="add-group" hidden style="margin-top: 12px">Thêm nhóm</button>
+    <p class="muted">Muốn bỏ một nhóm thì xóa trống tên nhóm và tên tệp.</p>
+
     <h2>Trang web</h2>
     <fieldset style="border: 0; padding: 0; margin: 16px 0 0">
       <legend><b>Nhóm bị chặn</b></legend>
@@ -191,7 +207,15 @@
       if (!name.value) name.value = file.name.toLowerCase();
     });
 
-    for (const id of ["summary", "quick", "add-app"]) document.getElementById(id).hidden = false;
+    const groups = document.getElementById("groups");
+    const blankGroup = groups.lastElementChild.cloneNode(true);
+    document.getElementById("add-group").addEventListener("click", () => {
+      const row = blankGroup.cloneNode(true);
+      groups.append(row);
+      row.querySelector("input").focus();
+    });
+
+    for (const id of ["summary", "quick", "add-app", "add-group"]) document.getElementById(id).hidden = false;
     refresh();
   </script>
 {% endblock %}

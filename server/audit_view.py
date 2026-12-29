@@ -50,6 +50,14 @@ def _app_names(body: dict, action: str) -> list[str]:
     ]
 
 
+def _groups(body: dict) -> dict[str, str]:
+    return {
+        g["name"]: ("không giới hạn" if g["minutes"] is None else f"{g['minutes']} phút mỗi ngày")
+        + f" ({', '.join(g['apps'])})"
+        for g in body["apps"].get("groups", [])
+    }
+
+
 def policy_changes(old: dict | None, new: dict) -> list[str]:
     if old is None:
         return ["Tạo luật đầu tiên"]
@@ -65,6 +73,11 @@ def policy_changes(old: dict | None, new: dict) -> list[str]:
             lines.append(f"Lịch {day}: {day_ranges(before)} → {day_ranges(after)}")
     for action, label in (("block", "Ứng dụng bị chặn"), ("allow", "Ứng dụng được phép")):
         lines += _list_change(label, _app_names(old, action), _app_names(new, action))
+    old_groups, new_groups = _groups(old), _groups(new)
+    for name in {**old_groups, **new_groups}:
+        before, after = old_groups.get(name, "chưa có"), new_groups.get(name, "đã bỏ")
+        if before != after:
+            lines.append(f"Nhóm ứng dụng {name}: {before} → {after}")
     old_web, new_web = old["web"], new["web"]
     lines += _list_change(
         "Nhóm trang web bị chặn",

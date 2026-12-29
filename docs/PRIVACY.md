@@ -243,7 +243,7 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 
 | Dữ liệu | Mục đích | Lưu | Ai xem được |
 | --- | --- | --- | --- |
-| Số giây đã dùng hôm nay | Tính hết giờ, kể cả khi mất mạng | Đếm lại từ đầu mỗi ngày | Trẻ, phụ huynh |
+| Số giây đã dùng hôm nay, của cả máy và của từng nhóm ứng dụng | Tính hết giờ, kể cả khi mất mạng | Đếm lại từ đầu mỗi ngày | Trẻ, phụ huynh |
 | Số lần bị chặn | Màn hình "Hôm nay em đã dùng gì" | Hôm nay và hôm qua | Trẻ |
 | Sự kiện chờ gửi | Không mất số liệu khi mất mạng | Đến khi server nhận | Không hiện cho ai |
 | Yêu cầu của trẻ và câu trả lời | Trẻ xem lại phản hồi | Chưa có hạn (xem mục 7) | Trẻ, phụ huynh |
