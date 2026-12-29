@@ -189,6 +189,8 @@ Service chạy `session_idle.py` bằng tài khoản trẻ để đo thời gian
 
 Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Task Scheduler mở khay qua tác vụ `OpenGuardKidsTray` khi `be` đăng nhập, bằng quyền thông thường. Gỡ tác vụ bằng `schtasks.exe /Delete /TN OpenGuardKidsTray` khi gỡ service. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
 
+Trong **Cấu hình luật → Luật ứng dụng**, chọn **Chặn** hoặc **Cho phép** cho từng tệp. Ngoại lệ cho phép được ưu tiên khi nhiều luật cùng khớp. Luật cho phép bắt buộc có SHA-256 và chỉ khớp theo mã này. Cập nhật mã khi đổi phiên bản. Ứng dụng không khớp luật vẫn chạy, hạn mức giờ vẫn áp dụng.
+
 Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules`, đồng thời chạy nhúng `DNSProxyRuntime(sync_mode="external")` lọc tên miền, ép SafeSearch và hiện lý do qua khay. Nếu chạy service ngoài mạng VirtualBox NAT (nơi mặc định dự phòng `10.0.2.3` không tồn tại), có thể đặt biến môi trường hệ thống `OGK_UPSTREAM` tới DNS thật của mạng (khi không đặt, `dns_guard.py` tự phát hiện DNS IPv4 đang hoạt động của card mạng trước khi trỏ về `127.0.0.1`). Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
 
 ### Ghép đôi service với API v1

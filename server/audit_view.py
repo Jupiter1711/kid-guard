@@ -41,10 +41,11 @@ def _list_change(label: str, old: list[str], new: list[str]) -> list[str]:
     return lines
 
 
-def _app_names(body: dict) -> list[str]:
+def _app_names(body: dict, action: str) -> list[str]:
     return [
         rule["label"] if rule["label"] == rule["name"] else f"{rule['label']} ({rule['name']})"
         for rule in body["apps"]["rules"]
+        if rule.get("action", "block") == action
     ]
 
 
@@ -61,7 +62,8 @@ def policy_changes(old: dict | None, new: dict) -> list[str]:
     ):
         if before != after:
             lines.append(f"Lịch {day}: {day_ranges(before)} → {day_ranges(after)}")
-    lines += _list_change("Ứng dụng bị chặn", _app_names(old), _app_names(new))
+    for action, label in (("block", "Ứng dụng bị chặn"), ("allow", "Ứng dụng được phép")):
+        lines += _list_change(label, _app_names(old, action), _app_names(new, action))
     old_web, new_web = old["web"], new["web"]
     lines += _list_change(
         "Nhóm trang web bị chặn",

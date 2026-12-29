@@ -69,3 +69,25 @@ def test_activity_ignores_blocked_and_other_sessions_with_empty_rules(tmp_path, 
     running.clear()
     list(apps.enforce(2, [{"name": "game.exe", "action": "block"}], lambda: True, running))
     assert running == {"editor.exe"}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_allow_overrides_block_regardless_of_order(tmp_path, reverse):
+    path = tmp_path / "game.exe"
+    path.write_bytes(b"school")
+    rules = [
+        {"action": "block", "name": "game.exe"},
+        {"action": "allow", "name": "game.exe", "sha256": hashlib.sha256(b"school").hexdigest()},
+    ]
+    if reverse:
+        rules.reverse()
+    assert apps.match(path, rules) is None
+    path.write_bytes(b"other")
+    assert apps.match(path, rules) == "game.exe"
+
+
+def test_renamed_file_cannot_bypass_hash_block_with_allow_name(tmp_path):
+    path = tmp_path / "school.exe"
+    path.write_bytes(b"game")
+    block = {"action": "block", "name": "game.exe", "sha256": hashlib.sha256(b"game").hexdigest()}
+    assert apps.match(path, [block, {"action": "allow", "name": "School.exe"}]) == "school.exe"
