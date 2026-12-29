@@ -1,4 +1,5 @@
 import hashlib
+import sys
 from unittest.mock import Mock
 
 import pytest
@@ -47,9 +48,43 @@ def test_protected_paths(tmp_path, monkeypatch, relative):
     proc.exe.return_value = str(path)
     proc.username.return_value = r"VM\be"
     monkeypatch.setattr(apps, "session_id", lambda _: 2)
+    monkeypatch.setattr(apps, "owned_by", lambda *_: False)
     monkeypatch.setattr(apps.psutil, "process_iter", lambda: [proc])
     assert not list(apps.enforce(2, [{"name": path.name, "action": "block"}], lambda: True))
     proc.terminate.assert_not_called()
+
+
+def test_game_copied_into_windows_temp_is_still_blocked(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPUTERNAME", "vm")
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "Windows"))
+    copied = tmp_path / "Windows" / "Temp" / "game.exe"
+    system = tmp_path / "Windows" / "System32" / "game.exe"
+    processes = []
+    for path in (copied, system):
+        proc = Mock(pid=321)
+        proc.exe.return_value = str(path)
+        proc.username.return_value = r"VM\be"
+        processes.append(proc)
+    monkeypatch.setattr(apps, "session_id", lambda _: 2)
+    monkeypatch.setattr(
+        apps, "owned_by", lambda path, account: path == copied and account == r"vm\be"
+    )
+    monkeypatch.setattr(apps.psutil, "process_iter", lambda: processes)
+    found = list(apps.enforce(2, [{"name": "game.exe", "action": "block"}], lambda: True))
+    assert [name for name, _ in found] == ["game.exe"]
+    processes[0].terminate.assert_called_once()
+    processes[1].terminate.assert_not_called()
+
+
+@pytest.mark.parametrize(("owner", "expected"), [("child", True), ("system", False)])
+def test_owner_decides_who_put_the_file_there(monkeypatch, owner, expected):
+    security = Mock(error=OSError)
+    security.GetFileSecurity.return_value.GetSecurityDescriptorOwner.return_value = owner
+    security.LookupAccountName.return_value = ("child", "VM", 1)
+    monkeypatch.setitem(sys.modules, "win32security", security)
+    assert apps.owned_by("C:/Windows/Temp/game.exe", r"vm\be") is expected
+    security.GetFileSecurity.side_effect = OSError("access denied")
+    assert apps.owned_by("C:/Windows/Temp/game.exe", r"vm\be")
 
 
 def test_activity_ignores_blocked_and_other_sessions_with_empty_rules(tmp_path, monkeypatch):

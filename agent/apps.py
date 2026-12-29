@@ -50,6 +50,17 @@ def session_id(pid):
     return None
 
 
+def owned_by(path, account):
+    """True for a file the child put there. Programs that came with Windows belong to the system."""
+    import win32security as security
+
+    try:
+        found = security.GetFileSecurity(str(path), security.OWNER_SECURITY_INFORMATION)
+        return found.GetSecurityDescriptorOwner() == security.LookupAccountName(None, account)[0]
+    except security.error:
+        return True  # The child can deny access to their own files, so an error is no excuse.
+
+
 def enforce(session, rules, still_active, running=None, closed=None):
     """Stop blocked apps, and apps in `closed` (name -> reason): their group is out of time."""
     if not isinstance(rules, list):
@@ -71,7 +82,11 @@ def enforce(session, rules, still_active, running=None, closed=None):
             path = Path(proc.exe())
             if not path.is_absolute() or path.drive.startswith("\\\\"):
                 continue
-            if path.is_relative_to(windows) and path.name.casefold() != "notepad.exe":
+            if (
+                path.is_relative_to(windows)
+                and path.name.casefold() != "notepad.exe"
+                and not owned_by(path, owner)
+            ):
                 continue
             if path.name.casefold() in ("python.exe", "pythonw.exe") and path.resolve() in (
                 python_root / "python.exe",
