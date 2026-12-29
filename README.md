@@ -2,15 +2,145 @@
 
 Ứng dụng hỗ trợ cha mẹ quản lý việc sử dụng máy tính của trẻ em. Đồ án môn Mạng máy tính, Khoa CNTT, HCMUS.
 
-## Cài nhanh trong phòng thực hành
+## Cài đặt từ đầu trên một máy Windows 10 hoặc 11
 
-Mục tiêu 15 phút khi đã có Python 3.11, Windows 11, VirtualBox Guest Additions và mạng NAT. Máy Windows cần Python cài cho mọi người dùng, tài khoản quản trị `phuhuynh` và tài khoản chuẩn `be`. Chia sẻ repo ở chế độ chỉ đọc tên `ogk`. Thử trên VM có snapshot, tránh dùng máy đang làm việc.
+**Mục tiêu của đồ án là hoàn tất cài đặt trong 15 phút trên máy Windows sạch.**
 
-1. Bấm giờ. Trên host, [chạy server và seed](#chạy-server-trên-laptop). Kiểm tra `/policy` trả JSON trong VM.
-2. Trong CMD quản trị Windows, [cài service](#chạy-service-trên-windows-1011-trong-vm) từ thư mục chia sẻ. Kiểm tra `sc.exe query OpenGuardKids` báo `RUNNING`.
-3. Đăng nhập lại `be`, kiểm tra khay hiển thị số phút. Đăng nhập dashboard trên host và đổi quota trong mục **Luật bộ khung cho agent cũ**, chờ khoảng 10 giây để khay cập nhật. Dừng bấm giờ, ghi thời lượng và phiên bản môi trường. Xem [thực nghiệm M5 và M6](docs/M5-M6-Windows-Agent.md).
+Bạn chỉ cần **một máy Windows 64 bit** có Internet để tải bộ cài và thư viện. Không cần Ubuntu, VirtualBox hay máy thứ hai. Phụ huynh quản lý qua trình duyệt ở [http://127.0.0.1:8000](http://127.0.0.1:8000). Trẻ đăng nhập Windows bằng tài khoản riêng và xem thời gian còn lại ở khay hệ thống.
 
-Server hỗ trợ cả demo chưa ghép qua `/policy` và thiết bị đã ghép qua API v1. Demo chưa ghép không kiểm chứng được luật ký, ghim TLS và đồng bộ giờ.
+| Thành phần | Chạy ở đâu | Khi khởi động lại máy |
+|---|---|---|
+| Server và trang quản lý | Cửa sổ CMD của phụ huynh | Phụ huynh chạy lại lệnh ở bước 3 |
+| Agent (dịch vụ OpenGuardKids) | Chạy nền với quyền hệ thống | Windows tự khởi động |
+| Biểu tượng đồng hồ | Khay hệ thống của tài khoản `be` | Tự mở khi `be` đăng nhập |
+
+> **Trước khi cài** hãy lưu công việc và sao lưu dữ liệu quan trọng. Agent thay đổi DNS, tường lửa và thiết lập DNS bảo mật của trình duyệt trên cả máy. **Bộ lọc web áp dụng cho mọi tài khoản**, nên với luật mặc định chặn mạng xã hội, trò chơi và trang web người lớn, phụ huynh cũng không truy cập được Facebook trên máy này. Dịch vụ có thể ngắt phiên của trẻ và đóng ứng dụng bị chặn. Nếu máy dùng DNS tĩnh, ghi lại cấu hình vì khi gỡ, DNS sẽ về tự động. Nên thử trên máy thử nghiệm trước.
+
+### Bước 1. Chuẩn bị tài khoản Windows và Python
+
+1. Đăng nhập bằng tài khoản **quản trị viên** của phụ huynh có mật khẩu. Bạn có thể dùng tài khoản hiện tại.
+2. Mở **Settings → Accounts → Other users** (Windows 10 chọn **Family & other users**) → **Add account** hoặc **Add someone else to this PC**. Chọn **I don't have this person's sign-in information → Add a user without a Microsoft account**. Tạo tài khoản cục bộ tên chính xác **`be`**, đặt mật khẩu và giữ loại **Standard User**. Nếu đã có tài khoản này, kiểm tra lại loại tài khoản. Chưa chuyển sang `be` lúc này.
+3. Tải [Python 3.11 cho Windows](https://www.python.org/downloads/release/python-3119/) ở mục **Files → Windows installer (64-bit)**. Chọn **Add python.exe to PATH → Customize installation**, giữ **pip** và **Tcl/Tk**, sau đó chọn **Install for all users**. Agent cần bản Python cài cho toàn máy.
+4. Mở **Start**, gõ `cmd`, chọn **Command Prompt**. Các lệnh bên dưới dùng CMD, chạy từng dòng và dừng nếu có lỗi.
+
+```bat
+where python
+python --version
+python -m pip --version
+net user be
+```
+
+Kết quả cần có Python 3.11, pip và thông tin tài khoản `be`. Dòng đầu của `where python` thường là `C:\Program Files\Python311\python.exe`. Nếu trỏ vào `WindowsApps` hoặc thư mục riêng của một người dùng, sửa bản cài hoặc PATH rồi mở CMD mới.
+
+### Bước 2. Tải mã nguồn và chuẩn bị server
+
+Cài [Git for Windows](https://git-scm.com/download/win) nếu chưa có Git. Mở **CMD thường của phụ huynh** và chạy các lệnh sau để tải nhánh chính vào thư mục riêng của phụ huynh. Nếu `%USERPROFILE%\kid-guard` đã tồn tại, kiểm tra nội dung trước, tránh chép đè bản cài cũ.
+
+```bat
+cd /d "%USERPROFILE%"
+git clone https://github.com/Jupiter1711/kid-guard.git
+cd kid-guard
+dir server\requirements.txt agent\install-service.cmd
+```
+
+Nếu muốn tải bằng ZIP, bỏ qua khối lệnh Git ở trên. Vào [trang dự án](https://github.com/Jupiter1711/kid-guard), chọn **Code → Download ZIP → Extract All**. Đổi tên thư mục chứa trực tiếp `README.md`, `server` và `agent` thành `kid-guard`, đặt trong `%USERPROFILE%` rồi chạy `cd /d "%USERPROFILE%\kid-guard"`.
+
+Tạo môi trường Python riêng cho server và tạo khóa ký luật. Chỉ cần làm một lần trên máy mới.
+
+```bat
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r server\requirements.txt
+.venv\Scripts\python.exe -m server.signing init
+dir agent\server_pub.pem
+```
+
+Giữ kín `server\data`, nơi chứa khóa riêng và cơ sở dữ liệu. Không cho `be` quyền truy cập thư mục dự án. Bước 4 sẽ chép **khóa công khai** vừa tạo cho Agent. Server tự phục vụ giao diện web và tạo cơ sở dữ liệu SQLite khi chạy lần đầu.
+
+### Bước 3. Mở trang quản lý và thêm trẻ
+
+Chạy hai dòng sau trong **CMD thường của phụ huynh** mỗi lần cần mở lại server, kể cả sau khi khởi động lại Windows.
+
+```bat
+cd /d "%USERPROFILE%\kid-guard"
+.venv\Scripts\python.exe -m uvicorn server.main:app --host 127.0.0.1 --port 8000
+```
+
+Khi thấy `Application startup complete`, **giữ cửa sổ này mở**. Bạn có thể thu nhỏ cửa sổ. Để dừng server, nhấn Ctrl+C.
+
+1. Mở [trang quản lý](http://127.0.0.1:8000) trong Edge hoặc Chrome. Chọn **Đăng ký**, nhập email và mật khẩu riêng ít nhất 10 ký tự, nhập lại rồi bấm **Tạo tài khoản**. Đây là tài khoản của ứng dụng, độc lập với tài khoản Windows.
+2. Đăng nhập nếu được yêu cầu. Trong **Thêm con**, nhập tên gọi rồi bấm **Thêm**. Tên hiển thị có thể khác `be`.
+3. Chọn **Cấu hình luật** của trẻ. Kiểm tra hạn mức hôm nay và lịch theo giờ Việt Nam. Để thử ngay, hãy cho phép khung giờ hiện tại, đặt hạn mức lớn hơn thời gian đã dùng rồi lưu. Chờ đến bước 5 mới tạo mã ghép.
+
+### Bước 4. Cài Agent bằng quyền quản trị
+
+Mở **cửa sổ CMD thứ hai** bằng **Run as administrator → Yes** với cùng tài khoản phụ huynh. Dùng Python toàn máy, không kích hoạt `.venv`. Kiểm tra trước khi cài.
+
+```bat
+cd /d "%USERPROFILE%\kid-guard"
+where python
+curl.exe --fail http://127.0.0.1:8000/policy
+sc.exe query OpenGuardKids
+```
+
+Lệnh `curl` phải trả về JSON. Đây chỉ là phép thử kết nối. Trên máy chưa cài, `sc.exe` báo **1060** vì dịch vụ chưa tồn tại. Nếu đã có dịch vụ hoặc thư mục cài cũ, dừng tại đây để kiểm tra bản cài trước.
+
+```bat
+set "SRC=%CD%\agent"
+python -m pip install -r "%SRC%\requirements.txt"
+python -I -c "import win32serviceutil, pystray, PIL, psutil, cryptography, websockets; print('OK')"
+```
+
+Khi thấy `OK`, chép các tệp sau vào đúng thư mục và chạy trình cài trong cùng cửa sổ.
+
+```bat
+mkdir "%ProgramFiles%\OpenGuardKids"
+copy "%SRC%\*.py" "%ProgramFiles%\OpenGuardKids\"
+copy "%SRC%\categories.csv" "%ProgramFiles%\OpenGuardKids\"
+copy "%SRC%\server_pub.pem" "%ProgramFiles%\OpenGuardKids\"
+copy "%SRC%\install-service.cmd" "%ProgramFiles%\OpenGuardKids\"
+cd /d "%ProgramFiles%\OpenGuardKids"
+install-service.cmd
+sc.exe query OpenGuardKids
+sc.exe qfailure OpenGuardKids
+```
+
+Chờ `STATE : 4 RUNNING`. Nếu thấy `START_PENDING`, đợi vài giây rồi chạy lại `sc.exe query OpenGuardKids`. Dòng `qfailure` cho biết Windows sẽ thử mở lại dịch vụ sau 5, 15 và 60 giây nếu gặp sự cố.
+
+### Bước 5. Ghép máy với hồ sơ trẻ
+
+1. Trên trang quản lý, bấm **Tạo mã ghép máy** ở đúng hồ sơ. Mã gồm 8 ký tự, chỉ dùng một lần trong 10 phút.
+2. Trong **CMD quản trị** ở bước 4, chạy các lệnh sau.
+
+   ```bat
+   cd /d "%ProgramFiles%\OpenGuardKids"
+   sc.exe stop OpenGuardKids
+   sc.exe query OpenGuardKids
+   ```
+
+3. Nếu thấy `STOP_PENDING`, chạy lại lệnh `query` đến khi thấy **STOPPED**. Sau đó chạy `python device.py`.
+4. Khi được hỏi **Server**, nhập chính xác **`http://127.0.0.1:8000`** rồi nhấn Enter. Đây là địa chỉ của chính máy Windows đang dùng. Bỏ qua địa chỉ ví dụ `10.0.2.2` dành cho máy ảo. Khi được hỏi **Mã ghép**, nhập mã vừa tạo rồi nhấn Enter. Màn hình sẽ không hiện ký tự khi gõ mã.
+5. Công cụ tự khởi động lại dịch vụ. Kiểm tra bằng `sc.exe query OpenGuardKids`, sau đó tải lại trang quản lý. Tên máy phải xuất hiện dưới đúng hồ sơ trẻ. Chờ máy cập nhật trạng thái trước khi chuyển tài khoản. Trong lúc chờ luật có chữ ký hợp lệ đầu tiên, dịch vụ có thể ngắt phiên `be`.
+
+### Bước 6. Kiểm tra và sử dụng hằng ngày
+
+1. Nhấn **Win+L**, chọn `be` và đăng nhập. Dùng **Chuyển người dùng** để giữ phiên phụ huynh và server hoạt động. Nếu đăng xuất phụ huynh, cửa sổ chạy server cũng đóng.
+2. Bấm dấu **^** cạnh đồng hồ Windows. Di chuột lên biểu tượng OpenGuard Kids để xem thời gian còn lại. Nhấp phải và chọn **Xem báo cáo của em**. Trang của trẻ phải mở mà không yêu cầu mật khẩu phụ huynh.
+3. Từ khay, thử xin thêm 5 phút. Chuyển về tài khoản phụ huynh, mở trang quản lý và duyệt yêu cầu. Quay lại `be` để kiểm tra phản hồi và thời gian mới. Khi đổi lịch hoặc hạn mức, dùng **Cấu hình luật** của đúng trẻ.
+4. Sau khi tắt máy và bật lại, đăng nhập phụ huynh, chạy lại **hai lệnh ở bước 3** rồi chuyển sang `be`. Không cần cài lại hoặc ghép lại. Nếu server tắt, máy đã nhận luật vẫn áp dụng luật đã lưu nhưng không nhận thay đổi mới.
+
+Để gỡ Agent, làm theo [hướng dẫn gỡ cài đặt](#gỡ-cài-đặt-bằng-mật-khẩu-phụ-huynh). Việc gỡ Agent không xóa server hay dữ liệu của phụ huynh.
+
+### Xử lý lỗi thường gặp
+
+| Hiện tượng | Cách xử lý |
+|---|---|
+| CMD không tìm thấy tệp | Chạy `echo %CD%`. Bước 2–3 cần thư mục có `server` và `agent`. Bước 5 cần `%ProgramFiles%\OpenGuardKids`. |
+| Không mở được trang quản lý | Kiểm tra cửa sổ ở bước 3. Nếu cổng 8000 đang bận, dùng `netstat -ano \| findstr :8000` để xác định tiến trình. Không mở thêm server nếu đã có một phiên chạy đúng. |
+| Báo thiếu pywin32 hoặc không đăng ký được khay | Mở CMD quản trị mới, kiểm tra `where python` và chạy lại phép thử import ở bước 4 bằng Python toàn máy. |
+| Dịch vụ không chạy | Mở **Event Viewer → Windows Logs → Application** và **System**, tìm lỗi cùng thời điểm cài. Kiểm tra đường dẫn cài và tài khoản `be`. |
+| Mã hết hạn hoặc nhập sai | Nếu máy chưa ghép, tạo mã mới, kiểm tra trạng thái dịch vụ và dừng dịch vụ trước khi chạy lại `python device.py`. |
+| Máy đã ghép nhưng trẻ bị ngắt phiên | Kiểm tra server đang chạy, lịch hôm nay, hạn mức và khóa `server_pub.pem` đã chép ở bước 4. Xem [xử lý khi chưa nhận luật](#ghép-đôi-service-với-api-v1). |
+| Thiếu biểu tượng khay | Trong phiên trẻ, kiểm tra `whoami` rồi đăng xuất và đăng nhập lại `be`. Phụ huynh kiểm tra tác vụ bằng `schtasks /Query /TN OpenGuardKidsTray` trong CMD quản trị. |
 
 ## Cấu trúc
 
@@ -23,35 +153,17 @@ docs/        Báo cáo, đặc tả API, PRIVACY, THREATMODEL
 demo/        Video demo
 ```
 
-## Chạy server trên laptop
+## Tùy chọn cho người thử nghiệm
 
-Trên Ubuntu, từ gốc repo chạy các lệnh sau.
+Các phần dưới dành cho thử nghiệm hoặc phát triển. Nếu đã hoàn tất bước 6 thì có thể sử dụng ngay. Để chạy các lệnh Python của server trên Windows, mở CMD thường tại thư mục dự án và chạy `.venv\Scripts\activate.bat`. Chỉ tạo dữ liệu demo trong môi trường thử riêng vì mật khẩu mẫu được công khai.
 
-```bash
-python3.11 -m venv .venv
-.venv/bin/python -m pip install -r server/requirements.txt
-.venv/bin/python -m server.seed
-.venv/bin/python -m uvicorn server.main:app --host 127.0.0.1 --port 8000
-```
-
-Trên Windows dùng CMD.
-
-```
-py -3.11 -m venv .venv
-.venv\Scripts\activate
-pip install -r server\requirements.txt
-python -m server.seed
-python -m server.signing init
-python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-`python -m server.seed` tạo database SQLite `server\data\ogk.db` và tài khoản demo `demo@openguard.test` / `demo-phuhuynh-2026` (2 trẻ, mỗi trẻ có chính sách mặc định cho 6–11 tuổi). Chạy lại nhiều lần cũng không sao. Muốn làm lại từ đầu thì xóa `server\data\ogk.db`.
+`python -m server.seed` tạo database SQLite `server\data\ogk.db` và tài khoản demo `demo@openguard.test` / `demo-phuhuynh-2026` (2 trẻ, mỗi trẻ có chính sách mặc định cho 6–11 tuổi). Chạy lại nhiều lần cũng không sao.
 
 Database cũ tự được nâng cấp mỗi khi server khởi động, không cần xóa đi tạo lại. Cách thêm bảng hoặc cột: xem [Đổi cấu trúc database](#đổi-cấu-trúc-database).
 
 Muốn xem thử báo cáo khi chưa có agent thì chạy thêm `python -m server.sample_data` (thêm máy "PC mẫu" với 8 tuần số liệu giả cho Bé An).
 
-`python -m server.signing init` tạo khóa ký policy `server\data\signing_key.pem` (bí mật, không commit) và xuất khóa công khai `agent\server_pub.pem` cho agent. Chỉ máy chạy server demo mới commit file `server_pub.pem` này.
+`python -m server.signing init` tạo khóa ký policy `server\data\signing_key.pem` (bí mật, không commit) và xuất khóa công khai `agent\server_pub.pem` cho agent. Khi cài thử, giữ thay đổi của `server_pub.pem` ở máy cục bộ.
 
 Lời nhắn của trẻ và phụ huynh được mã hóa AES-GCM. Trên Windows, server tự tạo khóa và cất bằng DPAPI (`server\data\data_key.dpapi`, chỉ tài khoản Windows đó mở được). Trên Linux hoặc khi chuyển máy, đặt biến môi trường `OGK_DATA_KEY` là 32 byte ngẫu nhiên dạng base64.
 
@@ -112,7 +224,18 @@ Mất điện thoại thì nhờ admin tắt giúp ở trang `/admin`. Nếu ch�
 python -m server.admin --tat-hai-buoc email-cua-admin@example.com
 ```
 
-## Chạy agent trong máy ảo
+## Thử Agent riêng trong máy ảo VirtualBox
+
+Đây là cấu hình phòng thực hành tùy chọn. Máy chủ có thể chạy Windows hoặc Ubuntu. Với Ubuntu, từ gốc dự án chạy các lệnh sau trong môi trường thử cô lập.
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r server/requirements.txt
+.venv/bin/python -m server.seed
+.venv/bin/python -m uvicorn server.main:app --host 127.0.0.1 --port 8000
+```
+
+Dùng mạng NAT và Guest Additions. Chỉ chia sẻ bản sao mã nguồn thử nghiệm sạch, chỉ đọc, tên `ogk`, không chứa `server/data` hay khóa riêng. Trong VM Windows, kiểm tra bằng `curl.exe --fail http://10.0.2.2:8000/policy`.
 
 Chế độ tùy chọn để thử giao diện bằng script Python. Bỏ qua nếu đã cài service.
 
@@ -163,24 +286,9 @@ python -m pytest
 
 Đặc tả API: [docs/API.md](docs/API.md)
 
-### Chạy service trên Windows 10/11 trong VM
+## Vận hành dịch vụ trên Windows 10 và 11
 
-Dùng Python 3.11 cài cho mọi người dùng. Chạy trình cài và đăng ký khay bằng cùng bản Python toàn máy, ngoài môi trường ảo. Trong CMD quản trị, cài pywin32 và chép mã đã duyệt vào thư mục chỉ quản trị viên được sửa. Không chạy service từ thư mục chia sẻ hoặc thư mục trẻ có quyền ghi.
-
-```bat
-curl.exe --fail http://10.0.2.2:8000/policy
-python -c "import sys; print(sys.version, sys.executable)"
-python -m pip install -r \\VBoxSvr\ogk\agent\requirements.txt
-mkdir "%ProgramFiles%\OpenGuardKids"
-copy \\VBoxSvr\ogk\agent\*.py "%ProgramFiles%\OpenGuardKids\"
-copy \\VBoxSvr\ogk\agent\categories.csv "%ProgramFiles%\OpenGuardKids\"
-copy \\VBoxSvr\ogk\agent\server_pub.pem "%ProgramFiles%\OpenGuardKids\"
-copy \\VBoxSvr\ogk\agent\install-service.cmd "%ProgramFiles%\OpenGuardKids\"
-cd /d "%ProgramFiles%\OpenGuardKids"
-install-service.cmd
-sc.exe query OpenGuardKids
-sc.exe qfailure OpenGuardKids
-```
+Xem [bước 4](#bước-4-cài-agent-bằng-quyền-quản-trị) để cài mới. Chỉ chạy service từ thư mục cài trong Program Files mà trẻ không có quyền sửa.
 
 Khi SQLite đang bận lúc khởi động, service tạm ngắt riêng phiên `be` và tự thử lại. Sau khi đọc được dữ liệu, service áp dụng luật và hạn mức đã lưu.
 
@@ -205,7 +313,7 @@ cd /d %SystemRoot%
 python "%ProgramFiles%\OpenGuardKids\uninstall.py"
 ```
 
-Nhập email và mật khẩu của tài khoản phụ huynh, thêm mã 6 số nếu tài khoản bật đăng nhập hai bước. Server kiểm mật khẩu, ghi sự kiện **Đã gỡ cài đặt OpenGuard** vào báo cáo rồi máy mới bắt đầu gỡ. Sai mật khẩu hoặc mất mạng thì máy giữ nguyên.
+Máy chưa ghép sẽ hỏi xác nhận bằng Enter, nhấn Ctrl+C để hủy. Với máy đã ghép, nhập email và mật khẩu của tài khoản phụ huynh, thêm mã 6 số nếu tài khoản bật đăng nhập hai bước. Server kiểm mật khẩu, ghi sự kiện **Đã gỡ cài đặt OpenGuard** vào báo cáo rồi máy mới bắt đầu gỡ. Sai mật khẩu hoặc mất mạng thì máy giữ nguyên.
 
 Lệnh này gỡ service, khay, luật tường lửa, khóa DoH của trình duyệt, chứng chỉ tự ký trong Trusted Root, trả DNS về tự động và xóa cả hai thư mục trong Program Files và ProgramData. Python và tài khoản `be` được giữ lại. Lỗi giữa chừng thì chạy lại đúng lệnh đó.
 
@@ -215,7 +323,9 @@ Người có quyền quản trị Windows vẫn có thể tự gỡ bằng tay m
 
 Service lưu SQLite ở `%ProgramData%\OpenGuardKids\agent.db`. Trước lần chạy đầu, nếu cần chuyển quota cũ, quản trị viên kiểm tra và chép `service-state.json` hoặc `state.json` vào thư mục cài. Giữ bản gốc để có thể khôi phục.
 
-Để ghép qua API v1, dừng service, chép khóa công khai `server_pub.pem` đã xác minh vào thư mục cài rồi chạy `python device.py` tại đó bằng CMD quản trị. Nhập địa chỉ server và mã ghép. Lệnh tự khởi động lại service. Sau khi nhận token, phiên be bị ngắt cho tới khi service tải và xác minh luật đầu tiên. Nếu mất mạng, service tự thử lại. Nếu token bị thu hồi trước khi có luật, quản trị viên dừng service và chạy lại lệnh với mã mới cho cùng trẻ. Kiểm tra đúng hồ sơ trước khi nhập vì server có thể dùng mã ngay cả khi Agent từ chối hồ sơ khác. HTTP chỉ dành cho demo local hoặc NAT của VM. Máy đã ghép chỉ nhận policy ký đúng cho trẻ. Khi bị thu hồi, giữ luật đã lưu. Nếu đổi trẻ, quản trị viên cần lưu trữ riêng DB cũ trước khi ghép mới.
+Với bản cài trên một máy Windows, xem [bước 5](#bước-5-ghép-máy-với-hồ-sơ-trẻ). Nếu thử API bằng Swagger, tạo mã ghép riêng cho mỗi lần thử.
+
+Để ghép qua API v1, dừng service bằng `sc.exe stop OpenGuardKids` và chờ trạng thái `STOPPED`, chép khóa công khai `server_pub.pem` đã xác minh vào thư mục cài rồi chạy `python device.py` tại đó bằng CMD quản trị. Nhập địa chỉ server và mã ghép. Lệnh tự khởi động lại service. Sau khi nhận token, phiên be bị ngắt cho tới khi service tải và xác minh luật đầu tiên. Nếu mất mạng, service tự thử lại. Nếu token bị thu hồi trước khi có luật, quản trị viên dừng service và chạy lại lệnh với mã mới cho cùng trẻ. Kiểm tra đúng hồ sơ trước khi nhập vì server có thể dùng mã ngay cả khi Agent từ chối hồ sơ khác. HTTP chỉ dành cho demo local hoặc NAT của VM. Máy đã ghép chỉ nhận policy ký đúng cho trẻ. Khi bị thu hồi, giữ luật đã lưu. Nếu đổi trẻ, quản trị viên cần lưu trữ riêng DB cũ trước khi ghép mới.
 
 Agent gửi lô qua `POST /api/v1/events/batch`. Server chống trùng theo thiết bị và `event_id`. Agent xóa các ID trong lô được chấp nhận hoặc bị từ chối với lý do vĩnh viễn theo mục 4b của API. Khi thiếu xác nhận, Agent giữ sự kiện để thử lại. Nếu thời điểm ghi vượt quá giờ HTTP của server hơn 5 phút, Agent dùng giờ phản hồi policy làm mốc ước tính khi gửi. Mốc này không điều chỉnh quota.
 
