@@ -13,6 +13,8 @@ Chào em! OpenGuard là ứng dụng bố mẹ cài để giúp em dùng máy t�
 | Lời em nhắn cho bố mẹ | "Em làm nốt bài tập" | Để bố mẹ trả lời em |
 | Việc bố mẹ giao cho em | Dọn bàn học, thưởng 15 phút | Để cộng giờ khi em làm xong |
 | Khi đồng hồ máy bị chỉnh | Đồng hồ bị lùi 1 giờ | Để tính giờ cho đúng |
+| Khi biểu tượng OpenGuard bị tắt nhiều lần | Bị tắt 3 lần liền | Để bố mẹ biết OpenGuard đang gặp trục trặc |
+| Khi OpenGuard bị gỡ khỏi máy | Bố mẹ gỡ lúc 8 giờ tối | Để bố mẹ biết máy không còn OpenGuard |
 
 ## 🙈 OpenGuard không bao giờ ghi
 
