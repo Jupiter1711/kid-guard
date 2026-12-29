@@ -48,7 +48,7 @@ N = 7 ngày bao phủ một tuần lịch. Agent cảnh báo khi không liên l�
 
 Khi đã ghép, service gửi heartbeat mỗi 60 giây nếu không ở D7. Sau lỗi heartbeat, lần thử tiếp theo được lên lịch sau 10 giây. Cặp mốc gồm `server_time` chuyển về giờ Việt Nam (UTC+7) và `time.monotonic()` khi nhận phản hồi. Tại mỗi nhịp, giờ ước tính bằng giờ server tại mốc cộng số giây monotonic đã trôi qua. Không dùng giờ Windows để cấp thêm phút.
 
-Ví dụ, nhận 08:00:00 rồi chạy 90 giây. Dù chỉnh Windows lùi ba giờ, Agent tính 08:01:30. Sau lần đồng bộ đầu của phiên chạy, chênh lệch tuyệt đối **lớn hơn 120 giây** tạo một `clock_changed`. Đúng 120 giây chưa báo. Khi độ lệch trở về trong ngưỡng, lần vượt tiếp theo mới phát cảnh báo. Ngưỡng bằng hai chu kỳ heartbeat, tránh báo lặp do sai lệch nhỏ.
+Ví dụ, nhận 08:00:00 rồi chạy 90 giây. Dù chỉnh Windows lùi ba giờ, Agent tính 08:01:30. Sau lần đồng bộ đầu của phiên chạy, chênh lệch tuyệt đối **lớn hơn 120 giây** tạo một `clock_changed`. Đúng 120 giây chưa báo. Khi máy vẫn đang lệch, Agent chỉ báo thêm nếu độ lệch đổi hơn 120 giây so với lần đã báo. Khi độ lệch trở về trong ngưỡng, lần vượt tiếp theo lại được báo. Ngưỡng bằng hai chu kỳ heartbeat, tránh báo lặp do sai lệch nhỏ.
 
 - Khi mất mạng trong cùng lần chạy, Agent tiếp tục cộng thời gian monotonic. Lịch và quota cũ còn hiệu lực.
 - Khi khởi động lại chưa nhận heartbeat mới, Agent dùng mốc đã lưu, chặn sang ngày mới ở 23:59:59. Trẻ đã hết quota có thể cần đợi kết nối để được cấp ngày mới. Chưa có luật đã xác minh sau khi ghép thì vẫn ngắt phiên trẻ.
