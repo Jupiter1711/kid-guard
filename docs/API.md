@@ -592,5 +592,6 @@ Máy đã ghép dùng heartbeat và `GET /api/v1/policy`. Khi không cần chạ
 - 29/12 — `wipe_data` không còn hết hạn sau 24 giờ. Agent không phải sửa (Thắng).
 - 29/12 — phần DNS đã gửi `blocked_domain`, viết lại mục 4g và 6 theo `main`. API không đổi (Thắng).
 - 29/12 — hạn mức theo nhóm ứng dụng: thêm `apps.groups` (1.2). Agent cũ bỏ qua trường này (Thắng).
+- 29/12 — việc có thưởng: phụ huynh bấm **Đã xong** thì server gửi lệnh `add_minutes` có sẵn. API không đổi (Thắng).
 - 29/12 — phần DNS đã gửi `domain_query` (rút gọn miền cấp 2, chống lặp 5 phút), xóa bộ đệm bộ nhớ DNS khi nhận `wipe_data` và khóa kín `/__ogk__/blocked-events` khi không cấu hình `OGK_LOCAL_TOKEN` (Thịnh).
 - 29/12 — gỡ cài đặt bằng mật khẩu phụ huynh: thêm `POST /api/v1/uninstall` (3.5) và `agent/uninstall.py` (Thắng).

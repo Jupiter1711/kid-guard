@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Cookie, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from server import audit_view, child_view, report_csv, reports
+from server import audit_view, child_view, chores, report_csv, reports
 from server.clock import vn_day
 from server.models import Child, utcnow
 from server.pages import DB, OwnChild, PageExit, Reader, templates
@@ -20,6 +20,7 @@ def _report(request, db, child, range_key, **extra):
         "child": child,
         "report": reports.build(db, child.id, range_key),
         "ranges": reports.RANGES,
+        "chores": chores.for_child(db, child.id),
         **extra,
     }
     name = "child_report.html" if extra.get("child_base") else "report.html"
