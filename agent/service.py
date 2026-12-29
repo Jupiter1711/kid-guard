@@ -86,8 +86,9 @@ def active_child():
             or info.domain.casefold() != os.environ["COMPUTERNAME"].casefold()
         ):
             return None
-        idle = max(0, info.current - info.last_input) / 10_000_000 if info.last_input else None
-        return session, idle
+        # WTS last_input stays at the disconnect time after the child signs in again,
+        # so the idle time always comes from SessionIdle's probe inside the session.
+        return session, None
     finally:
         api.WTSFreeMemory(buf)
 
@@ -572,7 +573,9 @@ class KidsService(win32serviceutil.ServiceFramework):
         else:
             from network import watch_adapters
 
-        with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
+        with serve(
+            TOKEN_PATH.read_text(encoding="ascii"), store=self.store, device=self.device
+        ) as ipc:
             network = threading.Thread(target=watch_adapters, args=(self.controller,), daemon=True)
             network.start()
             run(

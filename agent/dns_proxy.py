@@ -61,6 +61,9 @@ SAFETY_WHITELIST = frozenset(
     }
 )
 
+# NT6 / Bảo vệ an toàn: không ghi lịch sử truy vấn khi trẻ tìm tới trang cầu cứu
+HELP_DOMAINS = frozenset({"tongdai111.vn", "treem.gov.vn", "childhelplineinternational.org"})
+
 # D11 / F2: Chống vượt rào qua DoH (Canary domain trả NXDOMAIN + chặn điểm cuối DoH công cộng)
 DOH_CANARY_DOMAINS = frozenset(
     {
@@ -127,7 +130,7 @@ SAFESEARCH_TARGETS: dict[str, tuple[str, str, str | None]] = {
 
 # D2 / NT2 / NT4: Trích xuất tên miền cấp 2 & thông báo khay hệ thống khi chặn tên miền
 NOTIFY_COOLDOWN_SECONDS = float(os.environ.get("OGK_NOTIFY_COOLDOWN", "60"))
-QUERY_COOLDOWN_SECONDS = float(os.environ.get("OGK_QUERY_COOLDOWN", "60"))
+QUERY_COOLDOWN_SECONDS = float(os.environ.get("OGK_QUERY_COOLDOWN", "300"))
 MAX_BLOCK_EVENTS = 100
 MAX_QUERY_CACHE = 1000
 LOCAL_EVENTS_PATH = "/__ogk__/blocked-events"
@@ -312,7 +315,7 @@ def record_domain_query(
     qtype: int = TYPE_A,
     now_monotonic: float | None = None,
 ) -> dict[str, object] | None:
-    """Ghi nhận truy vấn tên miền cấp 2 được phép (NT2) với cửa sổ chống trùng 60 giây."""
+    """Ghi nhận truy vấn tên miền cấp 2 được phép (NT2) với cửa sổ chống trùng 5 phút."""
     if qtype not in (TYPE_A, TYPE_AAAA):
         return None
     normalized = normalize_domain(name)
@@ -321,6 +324,7 @@ def record_domain_query(
         or "." not in normalized
         or normalized.endswith(IGNORED_QUERY_SUFFIXES)
         or any(label.startswith("_") for label in normalized.split("."))
+        or matches_domain(normalized, HELP_DOMAINS)
     ):
         return None
     subject = extract_registrable_domain(normalized)

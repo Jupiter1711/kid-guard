@@ -68,8 +68,8 @@ Máy bị khóa khi **hết quota HOẶC** đang ở khung `0` của lịch.
 | Trường | Kiểu | Ý nghĩa |
 | --- | --- | --- |
 | `name` | str, chữ thường | Tên tệp thực thi, ví dụ `notepad.exe` |
-| `sha256` | str hex 64 ký tự, hoặc `null` | Băm của tệp thực thi. Có băm thì khớp băm là chặn dù đã đổi tên |
-| `action` | `"block"` \| `"allow"` | Sprint 1 chỉ cần `block` |
+| `sha256` | str hex 64 ký tự, hoặc `null` | Băm của tệp thực thi. Luật chặn khớp tên hoặc mã băm. Luật cho phép bắt buộc có SHA-256 và chỉ khớp theo mã băm. Agent bỏ qua ngoại lệ thiếu mã |
+| `action` | `"block"` \| `"allow"` | `allow` ưu tiên hơn `block` bất kể thứ tự. Không khớp luật nào thì cho chạy |
 | `label` | str | Tên hiển thị trong cửa sổ giải thích lý do |
 
 ### 1.3. `web` (Thịnh)
@@ -493,7 +493,7 @@ Server chỉ gửi một loại tin, **cùng dạng với phản hồi heartbeat
 
 Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 
-- Khi trẻ bấm "Hôm nay em đã dùng gì", tray nhờ service gọi API này rồi mở trình duyệt ở `<địa chỉ server><path>`.
+- Khi trẻ bấm "Xem báo cáo của em", tray nhờ service gọi API này rồi mở trình duyệt ở `<địa chỉ server><path>`.
 - Mã dùng **1 lần, hạn 60 giây**. Server đổi mã lấy cookie `ogk_child` (`HttpOnly`, `SameSite=Lax`, chỉ cho `/child`, hạn 30 phút) và chuyển hướng ngay.
 - Vai trò `child-view` chỉ đọc: `/child` (cùng số liệu với báo cáo của phụ huynh) và `/child/audit` (nhật ký đổi luật, ẩn email và IP).
 - Lỗi: `401` (như mục 3), `429 rate_limited` (quá 20 lần / 10 phút / thiết bị).
@@ -514,7 +514,6 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 | Việc | Người làm | Hiện tại trên `main` |
 | --- | --- | --- |
 | Gửi `policy_version` trong từng sự kiện (4b) | Minh | `blocked_domain` và `domain_query` đã có. Các sự kiện khác chưa có nên cột `events.policy_id` để trống |
-| Gọi `POST /child-view` (4e) | Minh | Khay chỉ hiện hộp thoại trên máy, chưa mở trang của trẻ |
 | Ghim bằng `cafile` (4f) | Minh | Agent so đúng chứng chỉ, nhưng còn đòi Windows tin nó. Chứng chỉ tự ký phải nạp vào Trusted Root của máy trẻ thì mới kết nối được |
 | Gửi `uninstalled` (4b) | Minh | Chưa có gì gửi |
 
@@ -559,4 +558,4 @@ Máy đã ghép dùng heartbeat và `GET /api/v1/policy`. Khi không cần chạ
 - 29/12 — agent đã mở WebSocket và làm `wipe_data`; viết lại mục 4g theo `main`. API không đổi (Thắng).
 - 29/12 — `wipe_data` không còn hết hạn sau 24 giờ. Agent không phải sửa (Thắng).
 - 29/12 — phần DNS đã gửi `blocked_domain`, viết lại mục 4g và 6 theo `main`. API không đổi (Thắng).
-- 29/12 — phần DNS đã gửi `domain_query` (rút gọn miền cấp 2, chống lặp 60s), xóa bộ đệm bộ nhớ DNS khi nhận `wipe_data` và khóa kín `/__ogk__/blocked-events` khi không cấu hình `OGK_LOCAL_TOKEN` (Thịnh).
+- 29/12 — phần DNS đã gửi `domain_query` (rút gọn miền cấp 2, chống lặp 5 phút), xóa bộ đệm bộ nhớ DNS khi nhận `wipe_data` và khóa kín `/__ogk__/blocked-events` khi không cấu hình `OGK_LOCAL_TOKEN` (Thịnh).

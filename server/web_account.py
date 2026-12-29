@@ -33,12 +33,14 @@ def _page(request: Request, session: WebSession, parent: Parent, status_code=200
 
 
 def _setup_page(request: Request, session: WebSession, parent: Parent, secret: str, **extra):
+    uri = totp.setup_uri(secret, parent.email)
     return _page(
         request,
         session,
         parent,
         secret=" ".join(secret[i : i + 4] for i in range(0, len(secret), 4)),
-        setup_uri=totp.setup_uri(secret, parent.email),
+        setup_uri=uri,
+        qr=totp.qr_image(uri),
         sealed=two_factor.seal_secret(parent, secret),
         **extra,
     )

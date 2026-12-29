@@ -248,7 +248,7 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | Luật đã ký và bản sao cho phần DNS | Vẫn áp dụng đúng luật khi mất mạng | Đến khi có luật mới | Trẻ (qua nhật ký), phụ huynh |
 | Token của máy | Kết nối với server | Đến khi gỡ máy | Không hiện cho ai |
 | Địa chỉ máy chủ DNS của mạng | Hỏi địa chỉ những trang được phép | Đến khi tìm thấy địa chỉ mới | Không hiện cho ai |
-| 100 tên miền vừa bị chặn gần nhất và bộ chống lặp truy vấn 60 giây | Hiện thông báo lý do và gộp truy vấn trùng | Trong bộ nhớ, xóa ngay khi bấm xóa dữ liệu hoặc tắt máy | Không hiện cho ai qua mạng nội bộ (chỉ mở khi chạy riêng có `OGK_LOCAL_TOKEN`) |
+| 100 tên miền vừa bị chặn gần nhất và bộ chống lặp truy vấn 5 phút | Hiện thông báo lý do và gộp truy vấn trùng | Trong bộ nhớ, xóa ngay khi bấm xóa dữ liệu hoặc tắt máy | Không hiện cho ai qua mạng nội bộ (chỉ mở khi chạy riêng có `OGK_LOCAL_TOKEN`) |
 
 ## 5. Bảo vệ dữ liệu
 
@@ -283,6 +283,6 @@ Xóa tài khoản thì bỏ ngay mọi thứ ở mục 3 của gia đình đó: 
 - Máy của con đang tắt thì khi bật lại và có mạng mới xóa bộ đệm. Máy tắt quá 30 ngày thì token hết hạn, không nhận được lệnh xóa, nên yêu cầu cũ của trẻ còn nằm trên máy đó.
 - Agent chưa tự xóa yêu cầu cũ của trẻ trên máy theo thời gian, chỉ xóa khi phụ huynh bấm nút xóa.
 - Agent đã ghim chứng chỉ TLS, nhưng chỉ kết nối được khi Windows trên máy của con cũng tin chứng chỉ đó. Chưa có tệp `server_tls.pem` thì agent chỉ dùng HTTP với `127.0.0.1`, `localhost` và `10.0.2.2`, tức bản demo trong máy ảo.
-- Danh sách tên miền vừa bị chặn và bộ đệm chống lặp 60 giây trong bộ nhớ tiến trình dịch vụ `LocalSystem` có thể ghi nhận ngắn hạn tên miền khi phụ huynh dùng máy, nhưng **không** gửi lên server khi phiên của trẻ không hoạt động, bị chặn truy cập HTTP nếu không đặt `OGK_LOCAL_TOKEN`, và được xóa ngay khi phụ huynh bấm nút xóa dữ liệu hoặc khởi động lại máy.
+- Danh sách tên miền vừa bị chặn và bộ đệm chống lặp truy vấn 5 phút trong bộ nhớ tiến trình dịch vụ `LocalSystem` có thể ghi nhận ngắn hạn tên miền khi phụ huynh dùng máy, nhưng **không** gửi lên server khi phiên của trẻ không hoạt động, bị chặn truy cập HTTP nếu không đặt `OGK_LOCAL_TOKEN`, và được xóa ngay khi phụ huynh bấm nút xóa dữ liệu hoặc khởi động lại máy.
 
 Thêm, đổi hoặc bỏ cột trong `server/models.py` thì phải sửa mục 3. `tests/test_privacy_doc.py` sẽ báo lỗi nếu quên.

@@ -901,7 +901,7 @@ def test_oversized_udp_packet_does_not_stop_dns(tmp_path: Path):
 def test_record_domain_query_minimises_filters_noise_and_deduplicates(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """NT2: domain_query rút về miền cấp 2, lọc nhiễu kỹ thuật, chống lặp 60s và bỏ qua miền chặn."""
+    """NT2: domain_query rút về miền cấp 2, lọc nhiễu/trang cầu cứu, chống lặp 5 phút và bỏ qua miền chặn."""
     received: list[dict[str, object]] = []
     dns_proxy.register_query_listener(received.append)
     try:
@@ -911,7 +911,7 @@ def test_record_domain_query_minimises_filters_noise_and_deduplicates(
         assert ev1 is not None
         assert ev1["domain"] == "wikipedia.org"
 
-        # Miền con khác và truy vấn AAAA trong vòng 60 giây bị gộp
+        # Miền con khác và truy vấn AAAA trong vòng 5 phút (300s) bị gộp
         assert (
             dns_proxy.record_domain_query(
                 "en.wikipedia.org", qtype=dns_proxy.TYPE_AAAA, now_monotonic=120.0
@@ -926,13 +926,16 @@ def test_record_domain_query_minimises_filters_noise_and_deduplicates(
         assert ev2 is not None
         assert ev2["domain"] == "hcmus.edu.vn"
 
-        # Nhiễu nội bộ / bản ghi không phải A/AAAA bị bỏ qua
+        # Nhiễu nội bộ, bản ghi không phải A/AAAA và trang cầu cứu của trẻ bị bỏ qua
         for noisy, qtype in [
             ("localhost", dns_proxy.TYPE_A),
             ("1.0.0.127.in-addr.arpa", dns_proxy.TYPE_A),
             ("printer.local", dns_proxy.TYPE_A),
             ("_dns.resolver.arpa", dns_proxy.TYPE_A),
             ("_ldap._tcp.example.com", dns_proxy.TYPE_A),
+            ("tongdai111.vn", dns_proxy.TYPE_A),
+            ("www.treem.gov.vn", dns_proxy.TYPE_A),
+            ("childhelplineinternational.org", dns_proxy.TYPE_A),
             ("khanacademy.org", 16),  # TXT
             ("khanacademy.org", 65),  # HTTPS RR
         ]:
@@ -940,9 +943,9 @@ def test_record_domain_query_minimises_filters_noise_and_deduplicates(
                 f"Should ignore {noisy} (qtype={qtype})"
             )
 
-        # Hết 60 giây cooldown -> ghi nhận lại
+        # Hết 5 phút (300 giây) cooldown -> ghi nhận lại
         ev3 = dns_proxy.record_domain_query(
-            "www.wikipedia.org", qtype=dns_proxy.TYPE_A, now_monotonic=161.0
+            "www.wikipedia.org", qtype=dns_proxy.TYPE_A, now_monotonic=401.0
         )
         assert ev3 is not None
         assert ev3["domain"] == "wikipedia.org"
@@ -952,7 +955,7 @@ def test_record_domain_query_minimises_filters_noise_and_deduplicates(
             "wikipedia.org",
         ]
 
-        # Kiểm tra handle(): cho phép, NT6 và SafeSearch sinh domain_query; chặn & canary thì KHÔNG
+        # Kiểm tra handle(): cho phép và SafeSearch sinh domain_query; trang cầu cứu, chặn & canary thì KHÔNG
         received.clear()
         dns_proxy.clear_query_notifications()
         fake_sock = MagicMock()
@@ -966,7 +969,6 @@ def test_record_domain_query_minimises_filters_noise_and_deduplicates(
         )
         assert [ev["domain"] for ev in received] == [
             "khanacademy.org",
-            "tongdai111.vn",
             "google.com",
         ]
 

@@ -28,10 +28,13 @@
   <div class="card">
     <h3>Bước 1. Thêm khóa vào điện thoại</h3>
     <p>Cài một ứng dụng xác thực, ví dụ Google Authenticator hoặc Microsoft Authenticator.</p>
-    <p>Đang mở trang này trên điện thoại đó thì bấm nút dưới. Không thì trong ứng dụng chọn nhập khóa thiết lập rồi gõ khóa này, loại <b>dựa trên thời gian</b>:</p>
-    <div class="code" style="font-size: 18px; letter-spacing: 1px">{{ secret }}</div>
+    <p>Trong ứng dụng, chọn <b>quét mã QR</b> rồi đưa camera vào hình này:</p>
+    <img src="{{ qr }}" alt="Mã QR để thêm khóa vào ứng dụng xác thực" width="220" height="220" style="display: block; margin: 0 auto">
+    <p>Đang mở trang này trên chính điện thoại đó thì bấm nút này:</p>
     <div class="actions"><a class="button small quiet" href="{{ setup_uri }}">Mở ứng dụng xác thực</a></div>
-    <p class="muted">Không gửi khóa này cho ai. Bật xong thì trang này không hiện lại khóa nữa.</p>
+    <p>Không quét được thì chọn nhập khóa thiết lập, loại <b>dựa trên thời gian</b>, rồi gõ khóa này:</p>
+    <div class="code" style="font-size: 18px; letter-spacing: 1px">{{ secret }}</div>
+    <p class="muted">Không gửi mã QR hay khóa này cho ai. Bật xong thì trang này không hiện lại nữa.</p>
   </div>
   <div class="card">
     <h3>Bước 2. Nhập mã để bật</h3>

@@ -171,6 +171,17 @@ class Device:
         self.tokens_dirty = True
         self.persist_tokens()
 
+    def child_report(self):
+        # The IPC thread may use the current token, but only sync rotates it.
+        token = self.tokens.get("access_token")
+        if not token:
+            raise Unauthorized("revoked")
+        try:
+            return request(self.server, "/child-view", {}, token)["path"]
+        except Unauthorized:
+            self.wake.set()
+            raise
+
     def heartbeat(self):
         saved = self.store.get("usage", {})
         confirmed = saved.get("commands", {}).get("acks", [])[:100]

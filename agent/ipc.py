@@ -1,6 +1,8 @@
 """Local tray protocol. No generic command execution or policy writes."""
 
+import http.client
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -11,6 +13,16 @@ from pathlib import Path
 
 TOKEN_PATH = Path(__file__).with_name("tray.token")
 PORT = 18741
+
+
+def report_url(server, path):
+    if not isinstance(server, str) or not re.fullmatch(
+        r"https?://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?/?", server
+    ):
+        raise ValueError("Địa chỉ máy chủ không hợp lệ")
+    if not isinstance(path, str) or not re.fullmatch(r"/child/open\?code=[A-Za-z0-9_-]{43}", path):
+        raise ValueError("Mã xem báo cáo không hợp lệ")
+    return server.rstrip("/") + path
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -40,6 +52,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return
+        if self.path == "/child-view":
+            # Windows can reset the connection if we reply with unread POST data.
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.send_error(400)
+            if not 0 <= size <= 4096 or len(self.rfile.read(size)) != size:
+                return self.send_error(400)
+            device = self.server.device
+            if device is None or not self.server.report_lock.acquire(blocking=False):
+                return self.send_error(503)
+            try:
+                path = device.child_report()
+                return self.reply({"server": device.server, "path": path})
+            except (OSError, ValueError, KeyError, http.client.HTTPException):
+                return self.send_error(503)
+            finally:
+                self.server.report_lock.release()
         if self.path != "/requests" or self.server.store is None:
             return self.send_error(404)
         try:
@@ -75,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serve(token, port=PORT, store=None):
+def serve(token, port=PORT, store=None, device=None):
     if len(token) < 32:
         raise ValueError("Token khay không hợp lệ")
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
@@ -83,6 +113,8 @@ def serve(token, port=PORT, store=None):
         server.pulse = 0
         server.status = {}
         server.store = store
+        server.device = device
+        server.report_lock = threading.Lock()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

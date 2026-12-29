@@ -103,7 +103,7 @@ python -m server.admin email-da-dang-ky@example.com
 
 ## Đăng nhập hai bước
 
-Không bắt buộc, mỗi phụ huynh tự bật ở dòng **Đăng nhập hai bước** trên trang chính. Cần một ứng dụng xác thực trên điện thoại, ví dụ Google Authenticator. Giờ trên điện thoại và trên server không được lệch quá 30 giây.
+Không bắt buộc, mỗi phụ huynh tự bật ở dòng **Đăng nhập hai bước** trên trang chính. Cần một ứng dụng xác thực trên điện thoại, ví dụ Google Authenticator: mở ứng dụng, quét mã QR trên trang rồi nhập mã 6 số. Giờ trên điện thoại và trên server không được lệch quá 30 giây.
 
 Mất điện thoại thì nhờ admin tắt giúp ở trang `/admin`. Nếu chính admin duy nhất mất điện thoại, chạy trên máy có server:
 
@@ -185,9 +185,11 @@ Khi SQLite đang bận lúc khởi động, service tạm ngắt riêng phiên `
 
 Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu trạng thái trong SQLite. Khi ngoài lịch hoặc hết ân hạn, service ngắt phiên bằng WTSDisconnectSession. Nếu đăng nhập lại khi đã hết giờ, service ngắt lại ở lần kiểm tra tiếp theo (mỗi giây). Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
 
-Nếu WTS thiếu thời điểm thao tác, service chạy `session_idle.py` bằng tài khoản trẻ để đo thời gian nghỉ trong đúng phiên. Khi đã nghỉ đủ lâu, service kiểm tra lại mỗi khoảng 1 giây. Nếu không khởi chạy được phép đo, service tiếp tục tính quota và thử lại sau 10 giây. Khi nâng cấp, chép cả tệp này cùng các tệp Python khác.
+Service chạy `session_idle.py` bằng tài khoản trẻ để đo thời gian nghỉ trong đúng phiên, không dùng thời điểm thao tác của WTS vì giá trị này đứng yên sau khi trẻ đăng nhập lại. Khi đã nghỉ đủ lâu, service kiểm tra lại mỗi khoảng 1 giây. Nếu không khởi chạy được phép đo, service tiếp tục tính quota và thử lại sau 10 giây. Khi nâng cấp, chép cả tệp này cùng các tệp Python khác.
 
 Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Task Scheduler mở khay qua tác vụ `OpenGuardKidsTray` khi `be` đăng nhập, bằng quyền thông thường. Gỡ tác vụ bằng `schtasks.exe /Delete /TN OpenGuardKidsTray` khi gỡ service. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
+
+Trong **Cấu hình luật → Luật ứng dụng**, chọn **Chặn** hoặc **Cho phép** cho từng tệp. Ngoại lệ cho phép được ưu tiên khi nhiều luật cùng khớp. Luật cho phép bắt buộc có SHA-256 và chỉ khớp theo mã này. Cập nhật mã khi đổi phiên bản. Ứng dụng không khớp luật vẫn chạy, hạn mức giờ vẫn áp dụng.
 
 Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules`, đồng thời chạy nhúng `DNSProxyRuntime(sync_mode="external")` lọc tên miền, ép SafeSearch và hiện lý do qua khay. Nếu chạy service ngoài mạng VirtualBox NAT (nơi mặc định dự phòng `10.0.2.3` không tồn tại), có thể đặt biến môi trường hệ thống `OGK_UPSTREAM` tới DNS thật của mạng (khi không đặt, `dns_guard.py` tự phát hiện DNS IPv4 đang hoạt động của card mạng trước khi trỏ về `127.0.0.1`). Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
 
@@ -205,7 +207,11 @@ Khi nhận `wipe_data`, Agent xóa sự kiện, lịch sử yêu cầu và thố
 
 Sau khi ghép, service gửi heartbeat mỗi 60 giây, lấy giờ server cộng thời gian monotonic và ghi sự kiện khi lệch quá 120 giây. Nếu khởi động lại khi offline, Agent dùng mốc đã lưu và đợi server xác nhận trước khi sang ngày mới. Lệnh mở khóa từ phụ huynh chỉ bỏ khóa từ xa, lịch và quota vẫn áp dụng.
 
+Khi khay nhận trạng thái đầu tiên từ service, Windows hiển thị thông báo OpenGuard Kids đang chạy và cho biết nếu việc ghi hoạt động đang tạm dừng. Bật thông báo Windows để thấy thông báo này.
+
 Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.
+
+Chọn **Xem báo cáo của em** trên khay khi máy đã ghép và có mạng. Trình duyệt mở báo cáo và nhật ký đổi luật ở chế độ chỉ đọc trong 30 phút. Mã mở trang dùng một lần và hết hạn sau 60 giây.
 
 Hai mục minh bạch trong menu khay hiển thị thời gian đã dùng, trạng thái quota, số lần bị chặn theo nhãn và giải thích dữ liệu lưu/gửi. Có thể xem khi mất mạng. Sau khi ghép và nhận luật, Agent quét mỗi giây trong phiên `be`. Agent ghi `app_start` và `app_stop` với `subject` (tên tệp), thêm `duration_sec` khi kết thúc. Nhiều tiến trình cùng tên tính một lần. Thời lượng là số giây quan sát ứng dụng đang mở, kể cả chạy nền, trừ khi phiên đã khóa hoặc đạt ngưỡng ngừng đếm do không thao tác. Không lưu đường dẫn hay tiêu đề. Có thể bỏ sót ứng dụng chạy dưới một giây. D7 xóa mốc đo đang mở, không tính khoảng tạm dừng.
 

@@ -15,7 +15,7 @@ class Clock:
         self.anchor = start
         self.tick = tick
         self.synced = False
-        self.drifted = False
+        self.reported = 0
 
     def sync(self, server_time, tick):
         self.anchor = server_time.astimezone(VIETNAM)
@@ -31,11 +31,15 @@ class Clock:
     def detect_change(self, wall, tick):
         if not self.synced:
             return False
-        drift = abs((wall - self.now(tick)).total_seconds())
-        changed = drift > MAX_DRIFT_SECONDS
-        report = changed and not self.drifted
-        self.drifted = changed
-        return report
+        drift = (wall - self.now(tick)).total_seconds()
+        if abs(drift) <= MAX_DRIFT_SECONDS:
+            self.reported = 0
+            return False
+        # Compare with the last report so a clock that is already off can be reported again.
+        if abs(drift - self.reported) <= MAX_DRIFT_SECONDS:
+            return False
+        self.reported = drift
+        return True
 
 
 def apply_commands(state, commands, confirmed=()):

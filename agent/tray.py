@@ -2,18 +2,19 @@
 
 import http.client
 import json
+import os
 import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 from uuid import uuid4
 
 import pystray
-from ipc import PORT, TOKEN_PATH
+from ipc import PORT, TOKEN_PATH, report_url
 from PIL import Image, ImageDraw
 
 
-def status(path="/status", body=None):
-    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=2)
+def status(path="/status", body=None, *, timeout=2):
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
         connection.request(
             "GET" if body is None else "POST",
@@ -27,6 +28,18 @@ def status(path="/status", body=None):
         return json.loads(response.read(262144))
     finally:
         connection.close()
+
+
+def open_report(icon):
+    try:
+        data = status("/child-view", {}, timeout=12)
+        url = report_url(data.get("server"), data.get("path"))
+        os.startfile(url)  # noqa: S606 - validated HTTP(S) URL in the child's session
+    except (OSError, ValueError, http.client.HTTPException):
+        icon.notify(
+            "Chưa mở được báo cáo. Em có thể xem mục “Hôm nay em đã dùng gì?” và thử lại sau.",
+            "OpenGuard Kids",
+        )
 
 
 def dialog(kind):
@@ -51,7 +64,7 @@ def dialog(kind):
             current = status()
             text = "Máy tính giờ sử dụng để áp dụng lịch và lưu số lần bị chặn trên máy. Máy kiểm tra tên và mã băm ứng dụng để áp dụng luật. "
             if current.get("paired"):
-                text += "Máy ghi tên tệp ứng dụng và thời gian mở khi em dùng máy. Khi có mạng, máy gửi thông tin này, giờ đã dùng, trạng thái phiên, phiên bản luật, giờ máy, sự kiện khóa và đổi giờ, cùng yêu cầu em gửi cho phụ huynh."
+                text += "Máy ghi tên tệp ứng dụng, thời gian mở và tên trang web em vào khi em dùng máy. Khi có mạng, máy gửi thông tin này, giờ đã dùng, trạng thái phiên, phiên bản luật, giờ máy, sự kiện khóa và đổi giờ, cùng yêu cầu em gửi cho phụ huynh."
             else:
                 text += "Máy chưa ghép hoặc đã bị gỡ. Yêu cầu chưa được gửi."
             if not current.get("collecting"):
@@ -101,6 +114,10 @@ def main():
     icon = pystray.Icon("OpenGuardKids", image, "OpenGuard Kids")
     icon.menu = pystray.Menu(
         pystray.MenuItem("Hôm nay em đã dùng gì?", lambda: dialog("today")),
+        pystray.MenuItem(
+            "Xem báo cáo của em",
+            lambda: threading.Thread(target=open_report, args=(icon,), daemon=True).start(),
+        ),
         pystray.MenuItem("Ứng dụng này ghi nhận gì về em?", lambda: dialog("privacy")),
         pystray.MenuItem("Xin thêm giờ", lambda: dialog("extra_time")),
         pystray.MenuItem("Báo chặn nhầm", lambda: dialog("false_block")),
@@ -110,7 +127,9 @@ def main():
 
     def update():
         previous = ""
+        announced = False
         while not stopped.is_set():
+            startup = ""
             try:
                 data = status()
                 title = data.get("title", "Đang kết nối")
@@ -121,11 +140,24 @@ def main():
                 if data.get("offline_warning"):
                     title = "Mất kết nối 7 ngày · " + title
                 notice = data.get("notice", "")
+                if not announced and "collecting" in data:
+                    startup = "OpenGuard Kids đang chạy. "
+                    startup += (
+                        "Máy tính thời gian sử dụng. Bấm chuột phải vào khay để xem chi tiết."
+                        if data["collecting"]
+                        else "Máy đang tạm dừng ghi hoạt động. Luật vẫn áp dụng."
+                    )
             except (OSError, ValueError, http.client.HTTPException):
                 title, notice = "Mất kết nối service", ""
             icon.title = ("OpenGuard Kids · " + title)[:100]
-            if notice and notice != previous:
-                icon.notify(notice, "OpenGuard Kids")
+            if startup or (notice and notice != previous):
+                message = "\n".join(filter(None, (startup, notice)))
+                try:
+                    icon.notify(message[:255], "OpenGuard Kids")
+                except (OSError, ValueError):
+                    stopped.wait(2)
+                    continue
+                announced = True
             previous = notice
             stopped.wait(2)
 

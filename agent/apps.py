@@ -19,19 +19,28 @@ def digest(path, identity):
 def match(path, rules):
     name = path.name.casefold()
     fingerprint = None
+    blocked = None
     for rule in rules:
-        if not isinstance(rule, dict) or rule.get("action") != "block":
+        if not isinstance(rule, dict) or rule.get("action") not in ("block", "allow"):
             continue
-        matched = str(rule.get("name", "")).casefold() == name
+        allow = rule["action"] == "allow"
+        if blocked and not allow:
+            continue
+        matched = not allow and str(rule.get("name", "")).casefold() == name
         expected = rule.get("sha256")
         if not matched and isinstance(expected, str) and len(expected) == 64:
             if fingerprint is None:
-                stat = path.stat()
-                fingerprint = digest(path, (stat.st_ino, stat.st_size, stat.st_mtime_ns))
+                try:
+                    stat = path.stat()
+                    fingerprint = digest(path, (stat.st_ino, stat.st_size, stat.st_mtime_ns))
+                except OSError:
+                    fingerprint = ""
             matched = expected.lower() == fingerprint
         if matched:
-            return str(rule.get("label") or name)[:100]
-    return None
+            if allow:
+                return None
+            blocked = str(rule.get("label") or name)[:100]
+    return blocked
 
 
 def session_id(pid):

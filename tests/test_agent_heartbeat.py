@@ -14,6 +14,15 @@ def test_wall_clock_rollback_does_not_move_quota_day():
     assert not clock.detect_change(wall, 11)
 
 
+def test_clock_already_off_reports_the_next_change_once():
+    start = datetime(2026, 12, 29, 6, 27, tzinfo=VIETNAM)
+    clock = Clock(start, 0)
+    clock.sync(start, 0)
+    drifts = [-447, -450, -10797, -10797, 0, -10797]
+    reported = [d for d in drifts if clock.detect_change(start + timedelta(seconds=d), 0)]
+    assert reported == [-447, -10797, -10797]
+
+
 def test_reboot_without_sync_cannot_grant_tomorrow():
     start = datetime(2026, 12, 7, 23, 59, tzinfo=VIETNAM)
     clock = Clock(start, 0)

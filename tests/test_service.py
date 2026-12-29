@@ -2,6 +2,8 @@ import ctypes
 import sys
 from unittest.mock import MagicMock, Mock, patch
 
+import pytest
+
 with (
     patch.dict(
         sys.modules,
@@ -469,9 +471,19 @@ def test_sleep_across_midnight_keeps_usage_on_its_original_day(tmp_path, monkeyp
     assert [first["detail"]["duration_sec"], second["detail"]["duration_sec"]] == [3, 2]
 
 
-def test_console_without_wts_input_does_not_use_logon_as_last_input(monkeypatch):
+# 0: never disconnected. 1: frozen at an old disconnect, long before "current".
+@pytest.mark.parametrize("last_input", [0, 1])
+def test_active_child_never_trusts_wts_last_input(monkeypatch, last_input):
     info = service.SessionInfo(
-        level=1, session=1, state=0, flags=1, user="be", domain="PC", logon=1, current=10**12
+        level=1,
+        session=1,
+        state=0,
+        flags=1,
+        user="be",
+        domain="PC",
+        logon=1,
+        last_input=last_input,
+        current=10**12,
     )
 
     def query(_, session, kind, buf, size):
