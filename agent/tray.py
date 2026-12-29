@@ -3,8 +3,10 @@
 import http.client
 import json
 import os
+import queue
 import threading
 import tkinter as tk
+from contextlib import suppress
 from tkinter import messagebox, simpledialog
 from uuid import uuid4
 
@@ -43,8 +45,6 @@ def open_report(icon):
 
 
 def dialog(kind):
-    root = tk.Tk()
-    root.withdraw()
     try:
         if kind == "today":
             today = status("/today")
@@ -107,26 +107,35 @@ def dialog(kind):
         messagebox.showerror(
             "OpenGuard Kids", "Chưa thực hiện được. Kiểm tra kết nối, độ dài lý do và hàng đợi."
         )
-    finally:
-        root.destroy()
 
 
 def main():
+    root = tk.Tk()
+    root.withdraw()
+    asked = queue.Queue(maxsize=1)
+
+    def ask(kind):
+        def choose():
+            with suppress(queue.Full):
+                asked.put_nowait(kind)
+
+        return choose
+
     image = Image.new("RGBA", (64, 64))
     draw = ImageDraw.Draw(image)
     draw.ellipse((2, 2, 62, 62), fill="#21674e")
     draw.line([(32, 12), (32, 32), (46, 40)], fill="white", width=5)
     icon = pystray.Icon("OpenGuardKids", image, "OpenGuard Kids")
     icon.menu = pystray.Menu(
-        pystray.MenuItem("Hôm nay em đã dùng gì?", lambda: dialog("today")),
+        pystray.MenuItem("Hôm nay em đã dùng gì?", ask("today")),
         pystray.MenuItem(
             "Xem báo cáo của em",
             lambda: threading.Thread(target=open_report, args=(icon,), daemon=True).start(),
         ),
-        pystray.MenuItem("Ứng dụng này ghi nhận gì về em?", lambda: dialog("privacy")),
-        pystray.MenuItem("Xin thêm giờ", lambda: dialog("extra_time")),
-        pystray.MenuItem("Báo chặn nhầm", lambda: dialog("false_block")),
-        pystray.MenuItem("Phản hồi", lambda: dialog("responses")),
+        pystray.MenuItem("Ứng dụng này ghi nhận gì về em?", ask("privacy")),
+        pystray.MenuItem("Xin thêm giờ", ask("extra_time")),
+        pystray.MenuItem("Báo chặn nhầm", ask("false_block")),
+        pystray.MenuItem("Phản hồi", ask("responses")),
     )
     stopped = threading.Event()
 
@@ -170,8 +179,24 @@ def main():
         icon.visible = True
         threading.Thread(target=update, daemon=True).start()
 
+    tray = threading.Thread(target=lambda: icon.run(setup), daemon=True)
+
+    def show_next():
+        # A Tk dialog opened inside a pystray menu action ignores the mouse and keyboard
+        # on Windows 11, so open dialogs from Tk's own loop.
+        if not tray.is_alive():
+            root.destroy()
+            return
+        try:
+            with suppress(queue.Empty):
+                dialog(asked.get_nowait())
+        finally:
+            root.after(100, show_next)
+
     try:
-        icon.run(setup)
+        tray.start()
+        root.after(100, show_next)
+        root.mainloop()
     finally:
         stopped.set()
 
