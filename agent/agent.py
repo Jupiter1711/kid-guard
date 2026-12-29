@@ -161,7 +161,7 @@ class Controller:
             return not locked
         if reason == "outside_schedule":
             self.title, self.color = "Ngoài lịch", RED
-            self.notice = "Khung nửa giờ này chưa được phép dùng máy."
+            self.notice = "Bố mẹ đặt lịch nghỉ máy vào giờ này."
             disconnect = not locked
             self.locked_once = remaining == 0
             self.over_since = now if self.locked_once else None
@@ -201,7 +201,7 @@ class Controller:
         if locked:
             if self.locked_once:
                 self.over_since = now
-            self.notice = "Đã hết giờ dùng máy hôm nay."
+            self.notice = "Em đã dùng hết giờ bố mẹ cho hôm nay."
             return False
         if self.over_since is None:
             self.over_since = now
@@ -209,7 +209,10 @@ class Controller:
         timeout = 0 if self.locked_once else grace
         left = timeout - (now - self.over_since)
         if left > 0:
-            self.notice = f"Hết giờ rồi. Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé."
+            self.notice = (
+                "Hết giờ bố mẹ cho hôm nay rồi. "
+                f"Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé."
+            )
         else:
             self.locked_once = True
             return True

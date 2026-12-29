@@ -25,7 +25,7 @@ def read_groups(policy):
 def closed_apps(groups, used):
     """Map each app whose group has no time left to the reason shown to the child."""
     return {
-        app: f"Hôm nay nhóm {name} đã hết {limit // 60} phút."
+        app: f"Hôm nay nhóm {name} đã hết {limit // 60} phút bố mẹ cho."
         for name, apps, limit in groups
         if limit is not None and used.get(name, 0) >= limit
         for app in apps

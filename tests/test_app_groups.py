@@ -89,7 +89,7 @@ def test_two_groups_count_independently_and_only_the_used_up_one_closes(desktop)
     assert desktop.open == {"word.exe"}
     assert sorted(desktop.closed) == ["game.exe", "roblox.exe"]
     assert desktop.used() == {"Học tập": 209, "Trò chơi": 120}
-    assert desktop.controller.app_notice[1] == "Hôm nay nhóm Trò chơi đã hết 2 phút."
+    assert desktop.controller.app_notice[1] == "Hôm nay nhóm Trò chơi đã hết 2 phút bố mẹ cho."
 
     desktop.open.add("game.exe")  # mở lại thì đóng tiếp
     desktop.run(1)
