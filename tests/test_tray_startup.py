@@ -20,6 +20,7 @@ def test_tray_announces_first_service_status_once(monkeypatch, collecting):
     spec.loader.exec_module(tray)
     data = {"collecting": collecting, "notice": "Còn 5 phút"}
     tray.status = Mock(side_effect=[OSError(), {}, data, data])
+    tray.tk = Mock()
     tray.threading = Mock()
     tray.threading.Event.return_value.is_set.side_effect = [False] * 4 + [True]
     tray.threading.Thread.side_effect = lambda target, daemon: Mock(start=target)
