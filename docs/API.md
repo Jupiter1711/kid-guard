@@ -547,7 +547,6 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 
 | Việc | Người làm | Hiện tại trên `main` |
 | --- | --- | --- |
-| Gửi `policy_version` trong từng sự kiện (4b) | Minh | `blocked_domain` và `domain_query` đã có. Các sự kiện khác chưa có nên cột `events.policy_id` để trống |
 | Ghim bằng `cafile` (4f) | Minh | Agent so đúng chứng chỉ, nhưng còn đòi Windows tin nó. Chứng chỉ tự ký phải nạp vào Trusted Root của máy trẻ thì mới kết nối được |
 
 **Cần cả nhóm chốt:** tray hỏng thì có dừng heartbeat không? Hiện D7 dừng heartbeat, còn WebSocket vẫn chạy. Lệnh khẩn vì vậy vẫn tới máy, nhưng chưa được xác nhận cho tới khi tray chạy lại, và số phút trên báo cáo đứng yên. Tray chạy bằng quyền của trẻ nên trẻ tự tắt được. Đề xuất: chỉ dừng gửi sự kiện hoạt động, heartbeat vẫn chạy và gửi `used_sec_today` đang có.
@@ -591,6 +590,7 @@ Máy đã ghép dùng heartbeat và `GET /api/v1/policy`. Khi không cần chạ
 - 29/12 — agent đã mở WebSocket và làm `wipe_data`; viết lại mục 4g theo `main`. API không đổi (Thắng).
 - 29/12 — `wipe_data` không còn hết hạn sau 24 giờ. Agent không phải sửa (Thắng).
 - 29/12 — phần DNS đã gửi `blocked_domain`, viết lại mục 4g và 6 theo `main`. API không đổi (Thắng).
+- 29/12 — mọi sự kiện của agent đều kèm `policy_version`, cột `events.policy_id` không còn để trống. API không đổi (Thắng).
 - 29/12 — hạn mức theo nhóm ứng dụng: thêm `apps.groups` (1.2). Agent cũ bỏ qua trường này (Thắng).
 - 29/12 — phần DNS đã gửi `domain_query` (rút gọn miền cấp 2, chống lặp 5 phút), xóa bộ đệm bộ nhớ DNS khi nhận `wipe_data` và khóa kín `/__ogk__/blocked-events` khi không cấu hình `OGK_LOCAL_TOKEN` (Thịnh).
 - 29/12 — gỡ cài đặt bằng mật khẩu phụ huynh: thêm `POST /api/v1/uninstall` (3.5) và `agent/uninstall.py` (Thắng).

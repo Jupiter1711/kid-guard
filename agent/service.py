@@ -219,8 +219,9 @@ def restart_tray():
 class PendingWrites:
     """Retry local writes on later ticks without blocking session enforcement."""
 
-    def __init__(self, store):
+    def __init__(self, store, controller=None):
         self.store = store
+        self.controller = controller
         self.activity_lock = threading.Lock()
         self.generation = 0
         self.wiping = False
@@ -231,6 +232,8 @@ class PendingWrites:
         self.pause_change = None
 
     def event(self, kind, detail, *, when=None):
+        if self.controller:  # Tells the server which policy was in force.
+            detail = {"policy_version": self.controller.policy.get("version"), **detail}
         self.events.append(self.store.make_event(kind, detail, when or self.event_time))
 
     def discard_activity(self):
@@ -332,7 +335,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
         args=(controller,) if device else (),
         daemon=True,
     )
-    writes = PendingWrites(store)
+    writes = PendingWrites(store, controller)
     controller.app_notice = (0, "")
 
     def on_dns_block(event):
