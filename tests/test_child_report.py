@@ -64,3 +64,17 @@ def test_expired_token_returns_retryable_ipc_error():
             assert conn.getresponse().status == 503
         finally:
             conn.close()
+
+
+def test_child_view_consumes_body_before_requesting_code():
+    from io import BytesIO
+
+    handler = Mock(path="/child-view", headers={"Content-Length": "2"}, rfile=BytesIO(b"{}"))
+
+    def issue_code():
+        assert handler.rfile.tell() == 2
+        return PATH
+
+    handler.server.device.child_report.side_effect = issue_code
+    ipc.Handler.do_POST(handler)
+    handler.server.device.child_report.assert_called_once()

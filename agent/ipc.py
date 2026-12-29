@@ -53,6 +53,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if self.path == "/child-view":
+            # Windows can reset the connection if we reply with unread POST data.
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.send_error(400)
+            if not 0 <= size <= 4096 or len(self.rfile.read(size)) != size:
+                return self.send_error(400)
             device = self.server.device
             if device is None or not self.server.report_lock.acquire(blocking=False):
                 return self.send_error(503)
