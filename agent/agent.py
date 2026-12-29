@@ -22,6 +22,7 @@ SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
 POLL_SECONDS = 10
 SUSPEND_WARNING_SECONDS = 300
+WARNING_SHOWN_SECONDS = 15
 OFFLINE_WARNING_SECONDS = 7 * 86400
 
 GREEN = "#2f6f4f"
@@ -94,6 +95,7 @@ class Controller:
         self.online = None
         self.warned = set()
         self.warn_text = ""
+        self.warn_until = 0.0
         self.over_since = None
         self.locked_once = bool(saved.get("locked_once"))
         self.suspended_until = None
@@ -132,7 +134,7 @@ class Controller:
         if latest and latest[0] != self.policy:
             self.policy, self.time_policy = latest
             self.warned.clear()
-            self.warn_text = ""
+            self.warn_until = 0.0
         local = local or datetime.now(VIETNAM)
         today = local.date().isoformat()
         if today > self.day:
@@ -141,7 +143,7 @@ class Controller:
             midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
             delta = min(delta, (local - midnight).total_seconds())
             self.warned.clear()
-            self.warn_text = ""
+            self.warn_until = 0.0
             self.over_since = None
             self.locked_once = False
         if commands or confirmed:
@@ -214,11 +216,17 @@ class Controller:
         self.title, self.color = f"Còn {format_time(remaining)}", color
         for minutes in self.time_policy.warn_before_minutes:
             mark = minutes * 60
-            if quota > mark and remaining <= mark and mark not in self.warned:
+            if remaining > mark and mark in self.warned:
+                self.warned.remove(mark)  # The parent added time, so warn at this mark again.
+                self.warn_until = 0.0
+            elif remaining <= mark < quota and mark not in self.warned:
                 self.warned.add(mark)
-                self.warn_text = f"Còn {minutes} phút nữa là hết giờ hôm nay."
+                left = max(1, round(remaining / 60))
+                self.warn_text = f"Còn {left} phút nữa là hết giờ hôm nay."
+                self.warn_until = self.last_tick + WARNING_SHOWN_SECONDS
                 self.alert_pending = True
-        self.notice = self.warn_text
+        # The tray shows every new text, so an old warning must not come back later.
+        self.notice = self.warn_text if self.last_tick < self.warn_until else ""
 
     def enforce(self, now, locked):
         grace = self.time_policy.grace_seconds
