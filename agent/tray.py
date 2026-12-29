@@ -52,9 +52,14 @@ def dialog(kind):
             rows = [
                 f"Đã dùng {minutes} phút {seconds} giây",
                 today.get("title", "Đang tải"),
-                "",
-                "Các lần bị chặn",
             ]
+            for group in today.get("groups", ()):
+                limit = group["limit_minutes"]
+                rows.append(
+                    f"Nhóm {group['name']}: {group['used_seconds'] // 60} phút, "
+                    + ("không giới hạn" if limit is None else f"được dùng {limit} phút")
+                )
+            rows += ["", "Các lần bị chặn"]
             rows.extend(f"{label} · {count} lần" for label, count in today["blocks"].items())
             if not today["blocks"]:
                 rows.append("Chưa có lần chặn nào được ghi nhận.")

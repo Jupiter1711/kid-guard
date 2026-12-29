@@ -19,6 +19,7 @@ CATEGORIES = {
     "unknown": "Chưa phân loại",
 }
 APPS_MAX = 100
+GROUPS_MAX = 20
 DOMAINS_MAX = 500
 LABEL_MAX = 100
 GRACE_MAX_SEC = 600
@@ -64,6 +65,14 @@ def view_from_policy(body: dict) -> dict:
             }
             for r in body["apps"]["rules"]
         ],
+        "groups": [
+            {
+                "name": g["name"],
+                "minutes": "" if g["minutes"] is None else g["minutes"],
+                "apps": ", ".join(g["apps"]),
+            }
+            for g in body["apps"].get("groups", [])
+        ],
         "blocked_categories": web["blocked_categories"],
         "blocked_domains": "\n".join(web["blocked_domains"]),
         "allowed_domains": "\n".join(web["allowed_domains"]),
@@ -78,6 +87,12 @@ def view_from_form(form: FormData) -> dict:
         form.getlist("app_name"),
         form.getlist("app_label"),
         form.getlist("app_sha256"),
+        strict=False,
+    )
+    groups = zip(
+        form.getlist("group_name"),
+        form.getlist("group_minutes"),
+        form.getlist("group_apps"),
         strict=False,
     )
     return {
@@ -95,6 +110,11 @@ def view_from_form(form: FormData) -> dict:
             }
             for i, (name, label, sha256) in enumerate(rows)
             if name.strip() or sha256.strip()
+        ],
+        "groups": [
+            {"name": name, "minutes": minutes, "apps": apps}
+            for name, minutes, apps in groups
+            if name.strip() or apps.strip()
         ],
         "blocked_categories": form.getlist("blocked_categories"),
         "blocked_domains": form.get("blocked_domains", ""),
@@ -118,16 +138,19 @@ def _integer(raw: object, label: str, low: int, high: int) -> int:
     return int(text)
 
 
+def _exe(raw: str) -> str:
+    name = app_name(raw)
+    if name is None:
+        raise PolicyFormError(
+            f"Tên ứng dụng không hợp lệ: “{raw}”. Chỉ ghi tên tệp, ví dụ game.exe"
+        )
+    return name if "." in name else f"{name}.exe"
+
+
 def _apps(rows: list[dict]) -> list[dict]:
     rules, seen = [], set()
     for row in rows:
-        name = app_name(row["name"])
-        if name is None:
-            raise PolicyFormError(
-                f"Tên ứng dụng không hợp lệ: “{row['name']}”. Chỉ ghi tên tệp, ví dụ game.exe"
-            )
-        if "." not in name:
-            name += ".exe"
+        name = _exe(row["name"])
         sha256 = row["sha256"].strip().lower() or None
         if sha256 and not _SHA256_RE.fullmatch(sha256):
             raise PolicyFormError(f"Mã SHA-256 của {name} phải gồm 64 ký tự 0–9, a–f")
@@ -144,6 +167,31 @@ def _apps(rows: list[dict]) -> list[dict]:
     if len(rules) > APPS_MAX:
         raise PolicyFormError(f"Tối đa {APPS_MAX} ứng dụng")
     return rules
+
+
+def _groups(rows: list[dict]) -> list[dict]:
+    """Mỗi ứng dụng chỉ nằm trong một nhóm, để hai bộ đếm không tính trùng."""
+    groups, names, owner = [], set(), {}
+    for row in rows:
+        name = row["name"].strip()[:LABEL_MAX]
+        if not name:
+            raise PolicyFormError(f"Hãy đặt tên cho nhóm có {row['apps'].strip()}")
+        if name.casefold() in names:
+            raise PolicyFormError(f"Có hai nhóm cùng tên {name}")
+        names.add(name.casefold())
+        apps = list(dict.fromkeys(_exe(a) for a in re.split(r"[,;\n]", row["apps"]) if a.strip()))
+        if not apps:
+            raise PolicyFormError(f"Nhóm {name} chưa có ứng dụng nào")
+        for app in apps:
+            if app in owner:
+                raise PolicyFormError(f"{app} đang nằm trong cả hai nhóm {owner[app]} và {name}")
+            owner[app] = name
+        minutes = str(row["minutes"]).strip()
+        limit = _integer(minutes, f"Số phút của nhóm {name}", 1, 1440) if minutes else None
+        groups.append({"name": name, "minutes": limit, "apps": apps})
+    if len(groups) > GROUPS_MAX or len(owner) > APPS_MAX:
+        raise PolicyFormError(f"Tối đa {GROUPS_MAX} nhóm và {APPS_MAX} ứng dụng trong các nhóm")
+    return groups
 
 
 def _domain(raw: str) -> str:
@@ -176,6 +224,10 @@ def apply_form(view: dict, current: dict) -> dict:
         schedule=view["schedule"],
     )
     body["apps"]["rules"] = _apps(view["apps"])
+    # Không có nhóm nào thì bỏ hẳn trường này, giống luật tạo từ trước khi có nhóm
+    body["apps"].pop("groups", None)
+    if groups := _groups(view["groups"]):
+        body["apps"]["groups"] = groups
     blocked, allowed = _domains(view["blocked_domains"]), _domains(view["allowed_domains"])
     both = sorted(set(blocked) & set(allowed))
     if both:

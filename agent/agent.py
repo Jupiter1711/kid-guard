@@ -89,6 +89,7 @@ class Controller:
         self.latest_policy = None
         self.commands = saved.get("commands", {})
         self.used = float(saved.get("used_seconds", 0))
+        self.group_used = dict(saved.get("group_seconds") or {})
         self.online = None
         self.warned = set()
         self.warn_text = ""
@@ -134,7 +135,7 @@ class Controller:
         today = local.date().isoformat()
         if today > self.day:
             self.commands["bonus"] = 0
-            self.day, self.used = today, 0.0
+            self.day, self.used, self.group_used = today, 0.0, {}
             midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
             delta = min(delta, (local - midnight).total_seconds())
             self.warned.clear()
@@ -178,6 +179,7 @@ class Controller:
             "last_contact": self.last_contact,
             "day": self.day,
             "used_seconds": self.used,
+            "group_seconds": dict(self.group_used),
             "policy": self.policy,
             "locked_once": self.locked_once,
         }

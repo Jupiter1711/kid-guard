@@ -50,10 +50,12 @@ def session_id(pid):
     return None
 
 
-def enforce(session, rules, still_active, running=None):
+def enforce(session, rules, still_active, running=None, closed=None):
+    """Stop blocked apps, and apps in `closed` (name -> reason): their group is out of time."""
     if not isinstance(rules, list):
         rules = []
-    if not rules and running is None:
+    closed = closed or {}
+    if not rules and not closed and running is None:
         return
     owner = os.environ["COMPUTERNAME"].casefold() + "\\be"
     windows = Path(os.environ["SystemRoot"])
@@ -76,11 +78,16 @@ def enforce(session, rules, still_active, running=None):
                 python_root / "pythonw.exe",
             ):
                 continue
+            name = path.name.casefold()
             label = match(path, rules)
-            if not label and running is not None:
-                running.add(path.name.casefold())
-            if label and still_active() and proc.is_running() and proc.exe() == str(path):
+            if label:
+                message = f"Đã chặn {label} theo quy định của phụ huynh."
+            else:
+                message = closed.get(name)
+            if not message and running is not None:
+                running.add(name)
+            if message and still_active() and proc.is_running() and proc.exe() == str(path):
                 proc.terminate()
-                yield path.name.casefold(), f"Đã chặn {label} theo quy định của phụ huynh."
+                yield name, message
         except (psutil.Error, OSError, ValueError):
             continue

@@ -191,6 +191,8 @@ Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `
 
 Trong **Cấu hình luật → Luật ứng dụng**, chọn **Chặn** hoặc **Cho phép** cho từng tệp. Ngoại lệ cho phép được ưu tiên khi nhiều luật cùng khớp. Luật cho phép bắt buộc có SHA-256 và chỉ khớp theo mã này. Cập nhật mã khi đổi phiên bản. Ứng dụng không khớp luật vẫn chạy, hạn mức giờ vẫn áp dụng.
 
+**Hạn mức theo nhóm ứng dụng** nằm ngay dưới luật ứng dụng, ví dụ nhóm Học tập không giới hạn và nhóm Trò chơi 45 phút. Mỗi nhóm đếm riêng khi ứng dụng của nhóm đang mở, báo trước 10, 5 và 1 phút, hết phút thì chỉ đóng ứng dụng của nhóm đó. Trẻ xem số phút từng nhóm ở **Hôm nay em đã dùng gì?**. Hạn mức cả ngày vẫn áp dụng cho mọi nhóm, nên muốn con học thoải mái thì đặt hạn mức cả ngày đủ rộng rồi giới hạn nhóm trò chơi.
+
 Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules`, đồng thời chạy nhúng `DNSProxyRuntime(sync_mode="external")` lọc tên miền, ép SafeSearch và hiện lý do qua khay. Nếu chạy service ngoài mạng VirtualBox NAT (nơi mặc định dự phòng `10.0.2.3` không tồn tại), có thể đặt biến môi trường hệ thống `OGK_UPSTREAM` tới DNS thật của mạng (khi không đặt, `dns_guard.py` tự phát hiện DNS IPv4 đang hoạt động của card mạng trước khi trỏ về `127.0.0.1`). Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
 
 ### Ghép đôi service với API v1

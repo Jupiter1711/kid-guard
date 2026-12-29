@@ -20,6 +20,7 @@ if __package__:
     from . import device as device_mod
     from . import dns_proxy
     from .agent import Controller, load_state
+    from .app_groups import GroupTimer, closed_apps, read_groups, summary
     from .apps import enforce
     from .cache import Store, is_busy
     from .device import DATABASE, Device
@@ -31,6 +32,7 @@ if __package__:
 else:
     import device as device_mod
     import dns_proxy
+    from app_groups import GroupTimer, closed_apps, read_groups, summary
     from apps import enforce
     from cache import Store, is_busy
     from device import DATABASE, Device
@@ -118,6 +120,7 @@ def monitor_apps(controller, writes, device):
     started = {}
     generation = writes.generation
     last_tick = last_time = None
+    group_timer = GroupTimer()
     while not controller.stop.wait(1):
         if generation != writes.generation:
             generation = writes.generation
@@ -129,6 +132,10 @@ def monitor_apps(controller, writes, device):
         running = set() if collecting and not controller.paused.is_set() else None
         if child:
             rules = apps.get("rules") if isinstance(apps, dict) else None
+            # Group time still counts while the activity log is paused, like the daily quota.
+            groups = read_groups(policy)
+            seen = set() if groups or running is not None else None
+            closed = closed_apps(groups, controller.group_used) if groups else None
 
             def current(child=child, policy=policy):
                 session = active_child()
@@ -139,7 +146,7 @@ def monitor_apps(controller, writes, device):
                     and not controller.stop.is_set()
                 )
 
-            for name, message in enforce(child[0], rules, current, running):
+            for name, message in enforce(child[0], rules, current, seen, closed):
                 with writes.activity_lock:
                     if generation != writes.generation:
                         continue
@@ -156,8 +163,16 @@ def monitor_apps(controller, writes, device):
                 if child[1] is not None
                 else controller.idle_session == child[0]
             )
-            if running is not None and (not current() or (idle_limit and idle)):
-                running = set()
+            if seen is not None and (not current() or (idle_limit and idle)):
+                seen = set()
+            if running is not None:
+                running = seen
+            if groups:
+                warning = group_timer.count(
+                    groups, controller.group_used, seen, controller.time_policy.warn_before_minutes
+                )
+                if warning:
+                    controller.app_notice = (time.monotonic() + 6, warning)
         with writes.activity_lock:
             if generation != writes.generation:
                 continue
@@ -494,6 +509,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 "title": controller.title,
                 "day": controller.day,
                 "used_seconds": int(controller.used),
+                "groups": summary(read_groups(controller.policy), controller.group_used),
                 "paired": bool(device and not device.tokens.get("revoked")),
                 "collecting": not watch.paused,
                 "notice": message if time.monotonic() < expires else controller.notice,
