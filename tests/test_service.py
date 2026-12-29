@@ -182,6 +182,32 @@ def test_recovery_after_midnight_waits_for_server_day(tmp_path, monkeypatch):
     assert controller.used == 0
 
 
+def test_old_data_is_purged_at_startup_and_on_a_new_day(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from queue import SimpleQueue
+
+    evening = datetime(2026, 12, 7, 23, 59, 59, tzinfo=service.VIETNAM)
+    store = service.Store(tmp_path / "agent.db")
+    monkeypatch.setattr(store, "purge", Mock())
+    controller = service.Controller({"day": "2026-12-07", "policy": {"quota_minutes": 3}})
+    agent = Mock(cached=True, inbox=SimpleQueue())
+    monkeypatch.setattr(service, "active_child", lambda: None)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    ticks = iter(range(4))
+
+    def tick(_):
+        number = next(ticks)
+        if number == 1:
+            synced = (evening + timedelta(seconds=2), service.time.monotonic(), [], [])
+            agent.inbox.put(synced)
+        if number == 3:
+            controller.stop.set()
+
+    monkeypatch.setattr(controller.stop, "wait", tick)
+    service.run(controller, store, Mock(pulse=0), agent, saved_time=evening.isoformat())
+    assert [call.args[0] for call in store.purge.call_args_list] == ["2026-12-07", "2026-12-08"]
+
+
 def test_startup_waits_for_db_and_disconnects_only_child(tmp_path, monkeypatch):
     path = tmp_path / "startup.db"
     store = service.Store(path)
