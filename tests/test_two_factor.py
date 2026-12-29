@@ -1,6 +1,7 @@
 """Đăng nhập hai bước (F5). A là phụ huynh thường, B là admin trong các test cần admin."""
 
 import base64
+import html
 import re
 
 import pytest
@@ -107,6 +108,16 @@ def test_turning_on_stores_only_an_encrypted_key(client, db, clock, two_families
     page = text_of(client.get(PAGE))
     assert "Đang bật" in page and secret[:4] not in page and "otpauth" not in page
     assert db.query(AuditLog).filter_by(action="auth.totp_on").count() == 1
+
+
+def test_qr_holds_the_same_key_and_is_gone_once_on(client, clock, two_families):
+    page = client.get(PAGE).text
+    secret, _ = read_setup(page)
+    shown = html.unescape(re.search(r'<img src="([^"]+)"', page)[1])
+    assert shown == totp.qr_image(totp.setup_uri(secret, A))
+    assert shown.startswith("data:image/svg+xml")
+    turn_on(client, clock)
+    assert "<img" not in client.get(PAGE).text
 
 
 def test_mistake_while_turning_on_keeps_the_same_key(client, db, clock, two_families):

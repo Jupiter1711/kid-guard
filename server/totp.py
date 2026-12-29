@@ -6,6 +6,8 @@ import secrets
 import time
 from urllib.parse import quote, urlencode
 
+import segno
+
 STEP_SEC = 30
 DIGITS = 6
 WINDOW = 1  # nhận thêm mã liền trước và liền sau, phòng khi đồng hồ điện thoại lệch
@@ -42,3 +44,8 @@ def setup_uri(secret: str, email: str) -> str:
     return f"otpauth://totp/{label}?" + urlencode(
         {"secret": secret, "issuer": ISSUER}, quote_via=quote
     )
+
+
+def qr_image(uri: str) -> str:
+    """Địa chỉ ảnh SVG để đặt thẳng vào <img>. Vẽ tại server nên khóa không gửi cho trang nào khác."""
+    return segno.make_qr(uri, error="m").svg_data_uri(border=4, light="#fff", omitsize=True)
