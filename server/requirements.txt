@@ -7,4 +7,5 @@ python-multipart==0.0.34
 sqlalchemy==2.1.9
 argon2-cffi==25.1.0
 cryptography==51.0.1
+segno==1.6.6
 pytest==9.2.0

@@ -103,7 +103,7 @@ python -m server.admin email-da-dang-ky@example.com
 
 ## Đăng nhập hai bước
 
-Không bắt buộc, mỗi phụ huynh tự bật ở dòng **Đăng nhập hai bước** trên trang chính. Cần một ứng dụng xác thực trên điện thoại, ví dụ Google Authenticator. Giờ trên điện thoại và trên server không được lệch quá 30 giây.
+Không bắt buộc, mỗi phụ huynh tự bật ở dòng **Đăng nhập hai bước** trên trang chính. Cần một ứng dụng xác thực trên điện thoại, ví dụ Google Authenticator: mở ứng dụng, quét mã QR trên trang rồi nhập mã 6 số. Giờ trên điện thoại và trên server không được lệch quá 30 giây.
 
 Mất điện thoại thì nhờ admin tắt giúp ở trang `/admin`. Nếu chính admin duy nhất mất điện thoại, chạy trên máy có server:
 
