@@ -2,18 +2,19 @@
 
 import http.client
 import json
+import os
 import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 from uuid import uuid4
 
 import pystray
-from ipc import PORT, TOKEN_PATH
+from ipc import PORT, TOKEN_PATH, report_url
 from PIL import Image, ImageDraw
 
 
-def status(path="/status", body=None):
-    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=2)
+def status(path="/status", body=None, *, timeout=2):
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
         connection.request(
             "GET" if body is None else "POST",
@@ -27,6 +28,18 @@ def status(path="/status", body=None):
         return json.loads(response.read(262144))
     finally:
         connection.close()
+
+
+def open_report(icon):
+    try:
+        data = status("/child-view", {}, timeout=12)
+        url = report_url(data.get("server"), data.get("path"))
+        os.startfile(url)  # noqa: S606 - validated HTTP(S) URL in the child's session
+    except (OSError, ValueError, http.client.HTTPException):
+        icon.notify(
+            "Chưa mở được báo cáo. Em có thể xem mục “Hôm nay em đã dùng gì?” và thử lại sau.",
+            "OpenGuard Kids",
+        )
 
 
 def dialog(kind):
@@ -101,6 +114,10 @@ def main():
     icon = pystray.Icon("OpenGuardKids", image, "OpenGuard Kids")
     icon.menu = pystray.Menu(
         pystray.MenuItem("Hôm nay em đã dùng gì?", lambda: dialog("today")),
+        pystray.MenuItem(
+            "Xem báo cáo của em",
+            lambda: threading.Thread(target=open_report, args=(icon,), daemon=True).start(),
+        ),
         pystray.MenuItem("Ứng dụng này ghi nhận gì về em?", lambda: dialog("privacy")),
         pystray.MenuItem("Xin thêm giờ", lambda: dialog("extra_time")),
         pystray.MenuItem("Báo chặn nhầm", lambda: dialog("false_block")),

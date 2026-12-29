@@ -549,7 +549,9 @@ class KidsService(win32serviceutil.ServiceFramework):
         else:
             from network import watch_adapters
 
-        with serve(TOKEN_PATH.read_text(encoding="ascii"), store=self.store) as ipc:
+        with serve(
+            TOKEN_PATH.read_text(encoding="ascii"), store=self.store, device=self.device
+        ) as ipc:
             network = threading.Thread(target=watch_adapters, args=(self.controller,), daemon=True)
             network.start()
             run(
