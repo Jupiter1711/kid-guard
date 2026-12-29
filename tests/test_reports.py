@@ -1,5 +1,5 @@
 from server import audit_view, child_view, reports, sample_data
-from server.models import AuditLog, ChildViewToken
+from server.models import AuditLog, ChildViewToken, Event, utcnow
 from tests.conftest import assert_private, bearer, text_of
 from tests.test_events import event, send
 from tests.test_heartbeat import beat
@@ -30,6 +30,38 @@ def test_report_numbers(client, db, child, device):
     assert reports.build(db, child.id, "7d")["columns"][-1]["seconds"] == 3000
     assert reports.build(db, child.id, "8w")["columns"][-1]["seconds"] == 3000
     assert "lùi 180 phút" in text_of(client.get(f"/children/{child.id}/report"))
+
+
+def test_top_apps_skip_windows_background_programs(client, db, child, device):
+    """Trẻ dùng 12 ứng dụng, chương trình nền chạy lâu hơn: vẫn phải đủ 10 ứng dụng của trẻ."""
+    used = [event("app_stop", subject=f"app{i:02}.exe", duration_sec=60 * i) for i in range(1, 13)]
+    send(client, device, *used, event("blocked_app", subject="OneDrive.exe"))
+    db.add_all(
+        Event(
+            ts=utcnow(),
+            device_id=device["device_id"],
+            child_id=child.id,
+            type="app_stop",
+            subject=name,
+            duration_sec=9000,
+        )
+        for app in reports.BACKGROUND_APPS
+        for name in (app, app.upper())
+    )
+    db.commit()
+    for key in reports.RANGES:
+        report = reports.build(db, child.id, key)
+        assert [a["name"] for a in report["top_apps"]] == [
+            f"app{i:02}.exe" for i in range(12, 2, -1)
+        ]
+        assert report["top_apps"][0]["percent"] == 100
+        assert [a["name"] for a in report["blocked_apps"]] == ["onedrive.exe"]
+    for page in ("report", "preview"):
+        text = text_of(client.get(f"/children/{child.id}/{page}")).lower()
+        assert "app12.exe" in text and "msedgewebview2.exe" not in text
+    assert db.query(Event).filter_by(type="app_stop").count() == 12 + 2 * len(
+        reports.BACKGROUND_APPS
+    )
 
 
 def test_child_opens_same_report_with_one_time_code(client, db, child, device):
