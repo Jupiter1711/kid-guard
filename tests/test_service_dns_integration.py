@@ -42,7 +42,8 @@ def _sign_policy(priv: Ed25519PrivateKey, policy: dict) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _reset_dns_globals():
+def _reset_dns_globals(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(service, "DNS_WAIT_SECONDS", 30)
     orig_upstream = dns_proxy.UPSTREAM
     dns_proxy.allowed = set()
     dns_proxy.blocked = set()
@@ -671,7 +672,9 @@ def test_service_retries_dns_startup_after_transient_port_53_busy_with_rollback(
     )
 
     def on_wait(_delay):
-        # Sau tick 1 retry phải thành công, đã bật bảo vệ và áp luật chặn retry.example
+        if attempts["bind"] == 1:
+            return  # Lần đầu lỗi, service vẫn chạy tiếp
+        # Retry ở tick 2 phải thành công, đã bật bảo vệ và áp luật chặn retry.example
         assert runtime._started is True
         assert dns_proxy.is_blocked("retry.example") is True
         controller.stop.set()

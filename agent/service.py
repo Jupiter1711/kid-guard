@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
 from queue import Empty
@@ -278,6 +279,42 @@ class PendingWrites:
 
 
 DNS_RETRY_SECONDS = 10
+DNS_WAIT_SECONDS = 1
+
+
+class DnsStarter:
+    """Start DNS in its own thread. Its PowerShell and netsh calls can take over a minute,
+    and the service must count time and lock from the first second."""
+
+    def __init__(self, runtime):
+        self.runtime = runtime
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.job = None
+        self.retry_at = 0.0
+        self.started = False
+
+    def poll(self):
+        if self.started:
+            return True
+        if self.job is None:
+            if time.monotonic() < self.retry_at:
+                return False
+            self.job = self.pool.submit(self.runtime.start)
+            wait([self.job], timeout=DNS_WAIT_SECONDS)
+        if self.job.done():
+            job, self.job = self.job, None
+            try:
+                job.result()
+                self.started = True
+            except OSError as exc:
+                self.retry_at = time.monotonic() + DNS_RETRY_SECONDS
+                servicemanager.LogErrorMsg(f"OpenGuard Kids: DNS proxy startup failed: {exc}")
+        return self.started
+
+    def stop(self):
+        # Wait for a start in progress, or Windows would keep using a DNS proxy that is gone.
+        self.pool.shutdown()
+        self.runtime.stop()
 
 
 def create_dns_runtime():
@@ -381,30 +418,13 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
             ):
                 writes.event("domain_query", detail)
 
-    dns_started = False
-    next_dns_retry = 0.0
+    dns = DnsStarter(dns_runtime) if dns_runtime is not None else None
     applied_dns_policy = None
     rejected_dns_policy = None
     pubkey_pem = resolve_public_key_pem(device) if dns_runtime is not None and device else None
     if dns_runtime is not None:
         dns_proxy.register_block_listener(on_dns_block)
         dns_proxy.register_query_listener(on_dns_query)
-        try:
-            dns_runtime.start()
-            dns_started = True
-        except OSError as exc:
-            next_dns_retry = time.monotonic() + DNS_RETRY_SECONDS
-            servicemanager.LogErrorMsg(f"OpenGuard Kids: DNS proxy startup failed: {exc}")
-        if dns_started:
-            applied_dns_policy, rejected_dns_policy = sync_dns_policy(
-                dns_runtime,
-                controller,
-                store,
-                device,
-                applied_dns_policy,
-                rejected_dns_policy,
-                pubkey_pem,
-            )
 
     session_idle = SessionIdle()
     controller.idle_session = None
@@ -422,26 +442,18 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
     purged = None
     try:
         while not controller.stop.is_set():
-            if dns_runtime is not None:
-                if not dns_started and time.monotonic() >= next_dns_retry:
-                    try:
-                        dns_runtime.start()
-                        dns_started = True
-                    except OSError as exc:
-                        next_dns_retry = time.monotonic() + DNS_RETRY_SECONDS
-                        servicemanager.LogErrorMsg(f"OpenGuard Kids: DNS proxy retry failed: {exc}")
-                if dns_started:
-                    if device and not pubkey_pem:
-                        pubkey_pem = resolve_public_key_pem(device)
-                    applied_dns_policy, rejected_dns_policy = sync_dns_policy(
-                        dns_runtime,
-                        controller,
-                        store,
-                        device,
-                        applied_dns_policy,
-                        rejected_dns_policy,
-                        pubkey_pem,
-                    )
+            if dns and dns.poll():
+                if device and not pubkey_pem:
+                    pubkey_pem = resolve_public_key_pem(device)
+                applied_dns_policy, rejected_dns_policy = sync_dns_policy(
+                    dns_runtime,
+                    controller,
+                    store,
+                    device,
+                    applied_dns_policy,
+                    rejected_dns_policy,
+                    pubkey_pem,
+                )
             child = active_child()
             restart = watch.check(time.monotonic(), child[0] if child else None, ipc.pulse)
             if watch.paused and controller.paused.is_set() and writes.pause_change is None:
@@ -550,8 +562,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
         if dns_runtime is not None:
             dns_proxy.unregister_block_listener(on_dns_block)
             dns_proxy.unregister_query_listener(on_dns_query)
-            if dns_started:
-                dns_runtime.stop()
+            dns.stop()
         monitor.join(timeout=1)
         writes.settings["usage"] = controller.snapshot()
         if not writes.flush():
