@@ -86,8 +86,9 @@ def active_child():
             or info.domain.casefold() != os.environ["COMPUTERNAME"].casefold()
         ):
             return None
-        idle = max(0, info.current - info.last_input) / 10_000_000 if info.last_input else None
-        return session, idle
+        # WTS last_input stays at the disconnect time after the child signs in again,
+        # so the idle time always comes from SessionIdle's probe inside the session.
+        return session, None
     finally:
         api.WTSFreeMemory(buf)
 
