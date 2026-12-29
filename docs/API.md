@@ -305,7 +305,7 @@ Trả `201`: `{"id": "cmd_13", "type": "add_minutes", "value": 15}`.
 
 - Chỉ `add_minutes` có `value` (1–240 phút), các lệnh còn lại không gửi `value`. `suspend` luôn dài 120 phút do server đặt.
 - Lỗi: `404 not_found` (máy không thuộc phụ huynh hoặc đã gỡ), `422 invalid_request`.
-- Lệnh được ghi audit log. Sprint 2 sẽ đẩy thêm qua WebSocket; endpoint này giữ nguyên.
+- Lệnh được ghi audit log. Máy đang nối WebSocket thì nhận lệnh ngay (mục 4d), nếu không thì nhận ở heartbeat kế tiếp.
 
 ### `GET /api/v1/policy` (Bearer)
 

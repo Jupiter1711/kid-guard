@@ -6,7 +6,9 @@ Công cụ: Claude (Anthropic). Từ Sprint 2 dùng Claude Code, chạy ngay tro
 
 - **Sprint 1** (CI, database, đăng nhập, ghép đôi, ký luật, heartbeat): Claude viết một phần code, tôi ghép và sửa lại. Tôi cũng nhờ Claude Code giải thích các tệp của bản khung.
 - **Sprint 2 và 3, code server và dashboard:** Claude Code viết phần lớn code và kiểm thử theo từng task tôi giao: nhận sự kiện theo lô, duyệt yêu cầu của trẻ, WebSocket, trang luật, báo cáo, TLS, xóa dữ liệu, migration, vai trò admin, CSV, TOTP, gợi ý nghỉ mắt. Mỗi task một nhánh. Tôi chọn thứ tự làm, tự commit, push, mở PR và merge.
-- **Tài liệu:** Claude Code soạn `API.md`, `PRIVACY.md`, `PRIVACY_CHO_TRE.md` và bản nháp báo cáo phần server, gồm cả sơ đồ và ảnh chụp dashboard.
+- **Phần agent tôi nhận thêm:** Claude Code viết phần lớn code và kiểm thử cho hạn mức theo nhóm ứng dụng, gỡ cài đặt bằng mật khẩu, việc có thưởng, tạm nghỉ 2 giờ, và các bản sửa lỗi agent tìm ra khi thử máy ảo (PR 53, 54, 68, 69, 72, 73, 77 đến 80).
+- **Thử trên máy ảo:** Claude Code viết script gửi lệnh, đo thời gian và chụp màn hình rồi tổng hợp kết quả. Tôi đăng nhập hai tài khoản Windows khi cần.
+- **Tài liệu:** Claude Code soạn `API.md`, `PRIVACY.md`, `PRIVACY_CHO_TRE.md` và báo cáo phần server và kiểm thử, gồm cả sơ đồ và ảnh chụp dashboard.
 - **Review PR:** Claude Code đọc diff, chạy thử PR của Minh và Thịnh rồi soạn nhận xét. Tôi quyết định merge hay yêu cầu sửa. Hai lỗi còn lại của PR phần DNS do Claude Code sửa theo yêu cầu của tôi: ghi tên miền bị chặn khi trẻ chưa đăng nhập, và gói UDP quá lớn làm dừng DNS.
 
 Đã kiểm chứng:
@@ -15,13 +17,15 @@ Công cụ: Claude (Anthropic). Từ Sprint 2 dùng Claude Code, chạy ngay tro
 - Chạy mã agent trên `main` với server thật trên cùng laptop, phiên Windows giả lập, để đo lệnh khẩn và thử xóa dữ liệu.
 - Với lỗi lệnh xóa dữ liệu và hai lỗi DNS, chạy kiểm thử mới trên code cũ để chắc là kiểm thử bắt được lỗi.
 - Tôi tự mở dashboard bấm thử, đọc lại code trước khi commit hoặc merge, chạy kiểm thử ở máy mình và chạy thử agent trong máy ảo VirtualBox.
+- Cài agent thật trên máy ảo Windows 11: lệnh khẩn, khóa máy, lịch, hạn mức, gỡ cài đặt, tạm nghỉ, việc có thưởng. Kết quả ở mục 9.4 của báo cáo.
+- Đăng nhập hai bước thử bằng ứng dụng xác thực trên iPhone.
 
 AI đã làm sai và cách phát hiện:
 
 - Bản đầu của lệnh `wipe_data` hết hạn sau 24 giờ như lệnh khóa, nên máy tắt lâu hơn thì không xóa dữ liệu. Lỗi lộ ra khi chạy agent của Minh với server, đã sửa và thêm kiểm thử.
 - Một kiểm thử cho phần DNS xem nhầm ngày nên lúc nào cũng đạt. Đã sửa, rồi bỏ thử từng điều kiện trong code để chắc là kiểm thử báo lỗi.
 
-Chưa kiểm chứng: lệnh khẩn với agent cài trên máy ảo, và đăng nhập hai bước với điện thoại thật.
+Chưa kiểm chứng: bốn bản sửa ở PR 77 đến 80 mới qua kiểm thử tự động, chưa thử lại trên máy ảo.
 
 ## Ngô Quang Minh — Windows Agent
 
