@@ -23,6 +23,7 @@ STATE_FILE = Path(__file__).resolve().with_name("state.json")
 POLL_SECONDS = 10
 SUSPEND_WARNING_SECONDS = 300
 OFFLINE_WARNING_SECONDS = 7 * 86400
+LOCK_COUNTDOWN_MARKS = (10, 30, 60)
 
 GREEN = "#2f6f4f"
 ORANGE = "#b26a00"
@@ -234,9 +235,11 @@ class Controller:
         timeout = 0 if self.locked_once else grace
         left = timeout - (now - self.over_since)
         if left > 0:
+            # The tray sends a notification for every new text, so only change it at a few marks.
+            mark = next((mark for mark in LOCK_COUNTDOWN_MARKS if left <= mark), grace)
             self.notice = (
                 "Hết giờ bố mẹ cho hôm nay rồi. "
-                f"Máy sẽ khóa sau {int(left) + 1} giây, em lưu bài nhé."
+                f"Máy sẽ khóa sau {min(mark, grace)} giây, em lưu bài nhé."
             )
         else:
             self.locked_once = True
