@@ -15,6 +15,8 @@ TITLES = {
     "command.lock_now": "Khóa máy ngay",
     "command.unlock": "Mở khóa máy",
     "command.add_minutes": "Cho thêm giờ",
+    "command.suspend": "Tạm dừng toàn bộ kiểm soát",
+    "command.resume": "Tiếp tục kiểm soát",
     "request.approve": "Đồng ý yêu cầu của con",
     "request.reject": "Từ chối yêu cầu của con",
     "pairing_code.create": "Tạo mã ghép máy",
@@ -96,6 +98,8 @@ def policy_changes(old: dict | None, new: dict) -> list[str]:
 
 
 def _details(row: AuditLog) -> list[str]:
+    if row.action == "command.suspend":
+        return [f"Trong {row.new_value.rpartition('=')[2]} phút"]
     if row.action == "policy.update":
         old = json.loads(row.old_value) if row.old_value else None
         return policy_changes(old, json.loads(row.new_value))

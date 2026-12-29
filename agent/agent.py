@@ -21,6 +21,7 @@ else:
 SERVER = os.environ.get("OGK_SERVER", "http://10.0.2.2:8000")
 STATE_FILE = Path(__file__).resolve().with_name("state.json")
 POLL_SECONDS = 10
+SUSPEND_WARNING_SECONDS = 300
 OFFLINE_WARNING_SECONDS = 7 * 86400
 
 GREEN = "#2f6f4f"
@@ -95,6 +96,7 @@ class Controller:
         self.warn_text = ""
         self.over_since = None
         self.locked_once = bool(saved.get("locked_once"))
+        self.suspended_until = None
         self.last_tick = time.monotonic()
         self.last_save = 0.0
         self.adapters_disabled = False
@@ -144,6 +146,10 @@ class Controller:
             self.locked_once = False
         if commands or confirmed:
             apply_commands(self.commands, commands, confirmed)
+        self.suspended_until = self.read_suspension(local)
+        if self.suspended_until:
+            self.show_suspension(local)
+            return False
         if self.adapters_disabled:
             self.title, self.color = "Card mạng bị tắt", RED
             self.notice = "Hãy nhờ phụ huynh bật lại card mạng."
@@ -172,6 +178,25 @@ class Controller:
         else:
             disconnect = self.enforce(now, locked)
         return disconnect
+
+    def read_suspension(self, local):
+        saved = self.commands.get("suspended_until")
+        until = datetime.fromisoformat(saved).astimezone(VIETNAM) if saved else None
+        if until and local >= until:
+            self.commands["suspended_until"] = until = None
+        return until
+
+    def show_suspension(self, local):
+        """Parent break (F4): no lock and no counting. The child gets the grace time again after."""
+        self.over_since = None
+        self.locked_once = False
+        end = f"{self.suspended_until:%H:%M}"
+        self.title, self.color = f"Tạm nghỉ tới {end}", GREEN
+        left = (self.suspended_until - local).total_seconds()
+        if left > SUSPEND_WARNING_SECONDS:
+            self.notice = f"Bố mẹ cho tạm nghỉ tới {end}, không tính giờ và không chặn."
+        else:
+            self.notice = f"Sắp hết tạm nghỉ. Từ {end} luật của bố mẹ áp dụng lại."
 
     def snapshot(self):
         return {

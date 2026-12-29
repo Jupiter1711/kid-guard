@@ -263,7 +263,7 @@ def post_heartbeat(body: HeartbeatIn, db: DB, device: CurrentDevice):
 
 
 class CommandIn(BaseModel):
-    type: Literal["lock_now", "unlock", "add_minutes"]
+    type: heartbeat.ParentCommand
     value: int | None = Field(default=None, ge=1, le=heartbeat.ADD_MINUTES_MAX)
 
 

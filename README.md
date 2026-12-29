@@ -224,6 +224,8 @@ Khi nhận `wipe_data`, Agent xóa sự kiện, lịch sử yêu cầu và thố
 
 Sau khi ghép, service gửi heartbeat mỗi 60 giây, lấy giờ server cộng thời gian monotonic và ghi sự kiện khi lệch quá 120 giây. Nếu khởi động lại khi offline, Agent dùng mốc đã lưu và đợi server xác nhận trước khi sang ngày mới. Lệnh mở khóa từ phụ huynh chỉ bỏ khóa từ xa, lịch và quota vẫn áp dụng.
 
+Phụ huynh bấm **Tạm nghỉ 2 giờ** trên trang chính để tạm dừng toàn bộ kiểm soát, ví dụ khi cả nhà cùng xem phim. Trong lúc đó máy không khóa, không tính giờ, không chặn ứng dụng và trang web. Hết 2 giờ thì luật tự áp dụng lại, khay báo trước 5 phút. Bấm **Tiếp tục kiểm soát** hoặc **Khóa ngay** để kết thúc sớm. Mỗi lần bấm đều ghi vào **Nhật ký thay đổi**, trẻ cũng xem được.
+
 Khi khay nhận trạng thái đầu tiên từ service, Windows hiển thị thông báo OpenGuard Kids đang chạy và cho biết nếu việc ghi hoạt động đang tạm dừng. Bật thông báo Windows để thấy thông báo này.
 
 Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.

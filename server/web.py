@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
-from server import auth, child_requests, devices, legacy, reports, two_factor
+from server import auth, child_requests, devices, heartbeat, legacy, reports, two_factor
 from server.clock import to_vn
 from server.crud import (
     get_child_of_parent,
@@ -19,7 +19,7 @@ from server.crud import (
     list_devices,
     save_policy,
 )
-from server.models import Child, DeviceStatus, Parent, WebSession
+from server.models import Child, DeviceStatus, Parent, WebSession, utcnow
 from server.pages import DB, Sess, client_ip, csrf_failed, templates, to_login
 from server.ratelimit import RateLimiter
 from server.seed import default_policy
@@ -37,6 +37,8 @@ NOTICES = {
     "lock_now": "Đã gửi lệnh khóa máy.",
     "unlock": "Đã gửi lệnh mở khóa.",
     "add_minutes": "Đã cho thêm 15 phút.",
+    "suspend": "Đã gửi lệnh tạm nghỉ 2 giờ.",
+    "resume": "Đã gửi lệnh tiếp tục kiểm soát.",
 }
 
 
@@ -181,7 +183,13 @@ def render_dashboard(request: Request, db: Session, session: WebSession, **extra
         policy = latest_policy(db, child.id)
         devs = []
         for d in list_devices(db, parent.id, child_id=child.id):
-            devs.append({"device": d, "status": db.get(DeviceStatus, d.id)})
+            devs.append(
+                {
+                    "device": d,
+                    "status": db.get(DeviceStatus, d.id),
+                    "suspended_until": heartbeat.suspended_until(db, d.id, utcnow()),
+                }
+            )
         children.append(
             {
                 "child": child,

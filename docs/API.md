@@ -290,19 +290,20 @@ Trả `200`:
 
 - `server_time`: agent dùng để chống chỉnh đồng hồ (D3, Minh làm ở Sprint 2).
 - `policy_version` khác bản agent đang có → agent gọi `GET /api/v1/policy`.
-- `commands[].type` ∈ `lock_now | unlock | add_minutes | wipe_data` (`wipe_data`: xem 4b). Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
+- `commands[].type` ∈ `lock_now | unlock | add_minutes | suspend | resume | wipe_data` (`wipe_data`: xem 4b, `suspend`: xem dưới). Agent làm xong thì gửi `id` trong `acked_commands` ở lần heartbeat sau. Server gửi lại lệnh chưa được xác nhận.
 - Agent có thể nhận lại một lệnh đã làm (nếu heartbeat chứa ack bị mất), nên agent phải **nhớ `id` đã làm** để không cộng giờ hai lần.
 - Lệnh quá **24 giờ** chưa được xác nhận thì server không gửi nữa (tránh "khóa ngay" của hôm qua). Riêng `wipe_data` không hết hạn, server gửi lại cho tới khi agent xác nhận.
+- `suspend` là tạm nghỉ của phụ huynh: `value` phút tính từ `created_at` (không phải từ lúc máy nhận). Trong lúc đó agent không khóa, không tính giờ, không chặn ứng dụng và trang web, chỉ còn chặn DoH để hết tạm nghỉ thì bộ lọc vẫn chạy. Nhật ký hoạt động vẫn ghi. `resume` hoặc `lock_now` kết thúc sớm.
 - Không có policy nào cho trẻ thì `policy_version` = 0.
 - Lỗi: `401 invalid_token | token_expired | revoked` (như mục 3), `422 invalid_request`.
 - Sprint 2 có thêm WebSocket cho lệnh khẩn dưới 5 giây (mục 4d); heartbeat vẫn là đường dự phòng.
 
 ### `POST /api/v1/devices/{device_id}/commands` — phụ huynh gửi lệnh (cần đăng nhập)
 
-Gửi: `{"type": "add_minutes", "value": 15}` hoặc `{"type": "lock_now"}` / `{"type": "unlock"}`.
+Gửi: `{"type": "add_minutes", "value": 15}` hoặc `{"type": "lock_now"}` / `{"type": "unlock"}` / `{"type": "suspend"}` / `{"type": "resume"}`.
 Trả `201`: `{"id": "cmd_13", "type": "add_minutes", "value": 15}`.
 
-- Chỉ `add_minutes` có `value` (1–240 phút); hai lệnh còn lại không gửi `value`.
+- Chỉ `add_minutes` có `value` (1–240 phút), các lệnh còn lại không gửi `value`. `suspend` luôn dài 120 phút do server đặt.
 - Lỗi: `404 not_found` (máy không thuộc phụ huynh hoặc đã gỡ), `422 invalid_request`.
 - Lệnh được ghi audit log. Sprint 2 sẽ đẩy thêm qua WebSocket; endpoint này giữ nguyên.
 
@@ -369,7 +370,7 @@ Trường lạ bị bỏ, không lưu. Agent **không gửi** `device_id` và `c
 | `quota_warning` | Agent | `null` | Mỗi mốc trong `warn_before_min` |
 | `locked` | Agent | `null` | Phiên bị khóa vì hết quota, ngoài lịch hoặc `lock_now` |
 | `unlock_request` | **Server** | ứng dụng hoặc miền trẻ báo chặn nhầm, hoặc `null` | Nhận một yêu cầu mới của trẻ |
-| `override_granted` | **Server** | `null` | Phụ huynh duyệt thêm giờ, hoặc tự gửi `add_minutes` / `unlock` |
+| `override_granted` | **Server** | `null` | Phụ huynh duyệt thêm giờ, hoặc tự gửi `add_minutes` / `unlock` / `suspend` |
 
 Hai loại cuối do server tự ghi để không bị đếm hai lần. Agent gửi lên thì bị từ chối (`bad_type`).
 
@@ -593,4 +594,5 @@ Máy đã ghép dùng heartbeat và `GET /api/v1/policy`. Khi không cần chạ
 - 29/12 — phần DNS đã gửi `blocked_domain`, viết lại mục 4g và 6 theo `main`. API không đổi (Thắng).
 - 29/12 — hạn mức theo nhóm ứng dụng: thêm `apps.groups` (1.2). Agent cũ bỏ qua trường này (Thắng).
 - 29/12 — phần DNS đã gửi `domain_query` (rút gọn miền cấp 2, chống lặp 5 phút), xóa bộ đệm bộ nhớ DNS khi nhận `wipe_data` và khóa kín `/__ogk__/blocked-events` khi không cấu hình `OGK_LOCAL_TOKEN` (Thịnh).
+- 29/12 — tạm nghỉ của phụ huynh: thêm lệnh `suspend` và `resume` (4). Agent cũ bỏ qua hai lệnh này (Thắng).
 - 29/12 — gỡ cài đặt bằng mật khẩu phụ huynh: thêm `POST /api/v1/uninstall` (3.5) và `agent/uninstall.py` (Thắng).

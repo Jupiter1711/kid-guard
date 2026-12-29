@@ -111,7 +111,7 @@ def decide_request(
 
 # ---------- Lệnh khẩn ----------
 
-QUICK_COMMANDS = {"lock_now": None, "unlock": None, "add_minutes": 15}
+QUICK_ADD_MINUTES = 15
 
 
 @router.post("/devices/{device_id}/commands")
@@ -120,12 +120,12 @@ def quick_command(
     request: Request,
     db: DB,
     session: Writer,
-    type: Annotated[Literal["lock_now", "unlock", "add_minutes"], Form()],
+    type: Annotated[heartbeat.ParentCommand, Form()],
 ):
     device = get_device_of_parent(db, session.parent_id, device_id)
     if device is None or device.revoked_at is not None:
         return HTMLResponse("Không tìm thấy thiết bị", status_code=404)
-    value = QUICK_COMMANDS[type]
+    value = QUICK_ADD_MINUTES if type == "add_minutes" else None
     heartbeat.enqueue_command(db, device, type, value, session.parent_id, client_ip(request))
     return RedirectResponse(f"/?notice={type}", status_code=303)
 

@@ -136,7 +136,7 @@ Trạng thái mới nhất của máy, mỗi máy một dòng, ghi đè mỗi 60
 | --- | --- | --- | --- |
 | `id` | Máy của trẻ báo lại đã làm lệnh nào | 90 ngày | Không hiện cho ai |
 | `device_id` | Gửi lệnh đúng máy | 90 ngày | Không hiện cho ai |
-| `type` | Khóa ngay, mở khóa, thêm giờ, xóa dữ liệu | 90 ngày | Phụ huynh, trẻ (qua nhật ký) |
+| `type` | Khóa ngay, mở khóa, thêm giờ, tạm nghỉ, tiếp tục, xóa dữ liệu | 90 ngày | Phụ huynh, trẻ (qua nhật ký) |
 | `value` | Số phút được thêm | 90 ngày | Phụ huynh, trẻ (qua nhật ký) |
 | `created_at` | Bỏ lệnh quá 24 giờ chưa làm, trừ lệnh xóa dữ liệu | 90 ngày | Không hiện cho ai |
 | `acked_at` | Ngừng gửi lại lệnh đã làm xong | 90 ngày | Không hiện cho ai |

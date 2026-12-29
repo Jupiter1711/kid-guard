@@ -70,11 +70,17 @@
           <button type="submit" class="small danger quiet">Gỡ</button>
         </form>
       </div>
+      {% if d.suspended_until %}<div>Đang tạm nghỉ tới <b>{{ d.suspended_until | vn_time }}</b>. Máy không chặn và không tính giờ.</div>{% endif %}
       <form method="post" action="/devices/{{ d.device.id }}/commands" class="actions">
         {{ csrf() }}
         <button type="submit" class="small danger" name="type" value="lock_now">Khóa ngay</button>
         <button type="submit" class="small quiet" name="type" value="unlock">Mở khóa</button>
         <button type="submit" class="small quiet" name="type" value="add_minutes">Thêm 15 phút</button>
+        {% if d.suspended_until %}
+        <button type="submit" class="small" name="type" value="resume">Tiếp tục kiểm soát</button>
+        {% else %}
+        <button type="submit" class="small quiet" name="type" value="suspend">Tạm nghỉ 2 giờ</button>
+        {% endif %}
       </form>
     </div>
     {% else %}

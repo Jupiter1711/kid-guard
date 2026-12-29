@@ -24,6 +24,7 @@ if __package__:
     from .apps import enforce
     from .cache import Store, is_busy
     from .device import DATABASE, Device
+    from .dns_guard import flush_dns_cache
     from .dns_service import DNSProxyRuntime
     from .heartbeat import VIETNAM, Clock
     from .ipc import TOKEN_PATH, serve
@@ -36,6 +37,7 @@ else:
     from apps import enforce
     from cache import Store, is_busy
     from device import DATABASE, Device
+    from dns_guard import flush_dns_cache
     from dns_service import DNSProxyRuntime
     from heartbeat import VIETNAM, Clock
     from ipc import TOKEN_PATH, serve
@@ -134,6 +136,8 @@ def monitor_apps(controller, writes, device):
             rules = apps.get("rules") if isinstance(apps, dict) else None
             # Group time still counts while the activity log is paused, like the daily quota.
             groups = read_groups(policy)
+            if controller.suspended_until:
+                rules, groups = None, []
             seen = set() if groups or running is not None else None
             closed = closed_apps(groups, controller.group_used) if groups else None
 
@@ -492,6 +496,10 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 dns_proxy.clear_block_notifications()
                 dns_proxy.clear_query_notifications()
                 controller.app_notice = (0, "")
+            suspended = controller.suspended_until is not None
+            if dns_runtime is not None and suspended != dns_proxy.suspended:
+                dns_proxy.suspended = suspended
+                threading.Thread(target=flush_dns_cache, daemon=True).start()
             if commands or confirmed:
                 writes.settings["usage"] = controller.snapshot()
                 ack_pending = bool(controller.commands.get("acks"))
