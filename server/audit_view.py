@@ -17,6 +17,9 @@ TITLES = {
     "command.add_minutes": "Cho thêm giờ",
     "request.approve": "Đồng ý yêu cầu của con",
     "request.reject": "Từ chối yêu cầu của con",
+    "chore.create": "Giao việc có thưởng",
+    "chore.done": "Con làm xong việc được giao",
+    "chore.delete": "Bỏ việc có thưởng",
     "pairing_code.create": "Tạo mã ghép máy",
     "device.enroll": "Ghép máy mới",
     "device.revoke": "Gỡ máy",
@@ -100,7 +103,8 @@ def _details(row: AuditLog) -> list[str]:
         old = json.loads(row.old_value) if row.old_value else None
         return policy_changes(old, json.loads(row.new_value))
     _, found, minutes = (row.new_value or "").partition("value=")
-    return [f"Thêm {minutes} phút"] if found and minutes.isdigit() else []
+    verb = "Thưởng" if row.action.startswith("chore.") else "Thêm"
+    return [f"{verb} {minutes} phút"] if found and minutes.isdigit() else []
 
 
 def page(db: Session, child_id: int, number: int) -> dict:

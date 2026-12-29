@@ -17,6 +17,7 @@ from server.models import (
     Child,
     ChildRequest,
     ChildViewToken,
+    Chore,
     Command,
     DailyUsage,
     Device,
@@ -47,6 +48,7 @@ def purge_expired(db: Session, now: datetime | None = None) -> int:
         delete(DeviceSecurityLog).where(DeviceSecurityLog.ts < cutoff),
         delete(EventReceipt).where(EventReceipt.received_at < cutoff),
         delete(ChildRequest).where(ChildRequest.created_at < cutoff),
+        delete(Chore).where(Chore.created_at < cutoff),
         delete(DailyUsage).where(DailyUsage.day < vn_day(cutoff)),
         delete(AuditLog).where(AuditLog.ts < cutoff),
         delete(Command).where(Command.created_at < cutoff),
@@ -85,7 +87,7 @@ def wipe_child(db: Session, child: Child, parent_id: int, ip: str | None) -> Non
     now = utcnow()
     for row in db.scalars(select(ChildRequest).where(ChildRequest.child_id == child.id)):
         claim(db, row.device_id, row.client_id, now)
-    for model in (Event, DeviceSecurityLog, DailyUsage, ChildRequest):
+    for model in (Event, DeviceSecurityLog, DailyUsage, ChildRequest, Chore):
         db.execute(delete(model).where(model.child_id == child.id))
     device_ids = select(Device.id).where(Device.child_id == child.id)
     db.execute(delete(DeviceStatus).where(DeviceStatus.device_id.in_(device_ids)))

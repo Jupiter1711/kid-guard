@@ -81,7 +81,8 @@ Lệnh `init` xuất `agent\server_tls.pem` để agent ghim. Với VM NAT, thê
 5. Muốn gọi API ghi của phụ huynh trên `/docs` (vd. `POST /api/v1/devices/{device_id}/commands` với `{"type": "add_minutes", "value": 15}`): gọi `GET /api/v1/me`, chép `csrf_token`, bấm **Authorize** và dán vào ô `X-CSRF-Token`.
 6. Gọi `POST /api/v1/child-requests/sync` bằng token của máy để giả làm trẻ xin thêm giờ, rồi trả lời ngay trên trang chính.
 7. Bấm **Cấu hình luật** để đổi quota, lịch tuần, ứng dụng và trang web bị chặn. Mỗi lần lưu tạo một phiên bản luật mới, xem lại ở **Nhật ký thay đổi**.
-8. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
+8. Bấm **Việc có thưởng** để giao việc cho con, ví dụ dọn bàn học thưởng 15 phút. Con thấy việc trong trang của mình, bố mẹ bấm **Đã xong** thì máy được cộng giờ.
+9. Bấm **Gỡ** cạnh máy trên dashboard → heartbeat lại sẽ nhận `401 revoked`.
 
 ## Tài khoản admin
 

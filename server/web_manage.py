@@ -1,4 +1,4 @@
-"""Trang phụ huynh thao tác: cấu hình luật, duyệt yêu cầu, lệnh khẩn, xóa dữ liệu."""
+"""Trang phụ huynh thao tác: cấu hình luật, duyệt yêu cầu, việc có thưởng, lệnh khẩn, xóa dữ liệu."""
 
 from typing import Annotated, Literal
 
@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData
 
-from server import child_requests, heartbeat, policy_form, privacy
-from server.crud import get_device_of_parent, latest_policy, save_policy
+from server import child_requests, chores, heartbeat, policy_form, privacy
+from server.crud import get_device_of_parent, latest_policy, list_devices, save_policy
 from server.pages import DB, OwnChild, Reader, Writer, client_ip, templates
 from server.seed import default_policy
 
@@ -107,6 +107,80 @@ def decide_request(
     except child_requests.AlreadyDecided:
         return RedirectResponse("/?notice=already_decided", status_code=303)
     return RedirectResponse(f"/?notice={'approved' if approve else 'rejected'}", status_code=303)
+
+
+# ---------- Việc có thưởng ----------
+
+CHORE_NOTICES = {
+    "created": "Đã giao việc. Con thấy việc này trong trang của mình.",
+    "done": "Đã cộng giờ thưởng. Máy của con nhận trong ít giây.",
+    "deleted": "Đã bỏ việc này.",
+    "already_done": "Việc này đã được đánh dấu xong trước đó.",
+}
+
+
+def _chores_page(request, db, session, child, *, error=None, title="", minutes="15", status=200):
+    context = {
+        "csrf_token": session.csrf_token,
+        "child": child,
+        "chores": chores.for_child(db, child.id),
+        "devices": list_devices(db, session.parent_id, child_id=child.id),
+        "notice": CHORE_NOTICES.get(request.query_params.get("notice")),
+        "error": error,
+        "title": title,
+        "minutes": minutes,
+        "minutes_max": heartbeat.ADD_MINUTES_MAX,
+        "title_max": chores.TITLE_MAX,
+    }
+    return templates.TemplateResponse(request, "chores.html", context, status_code=status)
+
+
+@router.get("/children/{child_id}/chores")
+def chores_page(request: Request, db: DB, session: Reader, child: OwnChild):
+    return _chores_page(request, db, session, child)
+
+
+@router.post("/children/{child_id}/chores")
+def add_chore(
+    request: Request,
+    db: DB,
+    session: Writer,
+    child: OwnChild,
+    title: Annotated[str, Form(max_length=1000)] = "",
+    minutes: Annotated[str, Form(max_length=10)] = "",
+):
+    try:
+        chores.create(db, child, title, minutes, session.parent_id, client_ip(request))
+    except chores.ChoreError as e:
+        typed = {"title": title, "minutes": minutes}
+        return _chores_page(request, db, session, child, error=str(e), status=422, **typed)
+    return RedirectResponse(f"/children/{child.id}/chores?notice=created", status_code=303)
+
+
+@router.post("/children/{child_id}/chores/{chore_id}")
+def close_chore(
+    request: Request,
+    db: DB,
+    session: Writer,
+    child: OwnChild,
+    chore_id: int,
+    action: Annotated[Literal["done", "delete"], Form()],
+    device_id: Annotated[str, Form(max_length=40)] = "",
+):
+    chore = chores.find(db, child, chore_id)
+    if chore is None:
+        return HTMLResponse("Không tìm thấy việc này", status_code=404)
+    ip = client_ip(request)
+    if action == "delete":
+        chores.remove(db, chore, session.parent_id, ip)
+        notice = "deleted"
+    else:
+        own = {d.id: d for d in list_devices(db, session.parent_id, child_id=child.id)}
+        if device_id not in own:
+            return HTMLResponse("Không tìm thấy thiết bị", status_code=404)
+        done = chores.finish(db, chore, own[device_id], session.parent_id, ip)
+        notice = "done" if done else "already_done"
+    return RedirectResponse(f"/children/{child.id}/chores?notice={notice}", status_code=303)
 
 
 # ---------- Lệnh khẩn ----------

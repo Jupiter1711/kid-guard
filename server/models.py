@@ -241,6 +241,19 @@ class ChildRequest(Base):
     decided_at: Mapped[datetime | None]
 
 
+class Chore(Base):
+    """Việc phụ huynh giao, con làm xong thì được cộng giờ (F1). Tên việc mã hóa AES-GCM."""
+
+    __tablename__ = "chores"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    title_enc: Mapped[str] = mapped_column(Text)
+    minutes: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    done_at: Mapped[datetime | None]
+
+
 class ChildViewToken(Base):
     """Vai trò child-view: mã mở trang (code, dùng 1 lần) và phiên xem chỉ đọc (session)."""
 

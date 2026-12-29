@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Việc có thưởng của {{ child.name }} · OpenGuard Kids{% endblock %}
+{% block body %}
+  <a class="back" href="/">← Trang chính</a>
+  <h1>Việc có thưởng của {{ child.name }}</h1>
+  <p class="muted">Con thấy danh sách này trong trang của mình. Bấm “Đã xong” thì máy của con được cộng giờ cho hôm nay.</p>
+  {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
+
+  <h2>Đang chờ con làm</h2>
+  {% if chores.open and not devices %}<p class="muted">Chưa ghép máy nào nên chưa cộng giờ được. Hãy ghép máy ở trang chính trước.</p>{% endif %}
+  {% for c in chores.open %}
+  <form method="post" action="/children/{{ child.id }}/chores/{{ c.id }}" class="card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <b>{{ c.title }}</b> <span class="muted">· thưởng {{ c.minutes }} phút</span>
+    {% if devices | length > 1 %}
+    <label for="device-{{ c.id }}">Cộng giờ cho máy</label>
+    <select id="device-{{ c.id }}" name="device_id">
+      {% for d in devices %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
+    </select>
+    {% elif devices %}<input type="hidden" name="device_id" value="{{ devices[0].id }}">{% endif %}
+    <div class="actions">
+      {% if devices %}<button type="submit" class="small" name="action" value="done">Đã xong, cộng {{ c.minutes }} phút</button>{% endif %}
+      <button type="submit" class="small quiet" name="action" value="delete">Bỏ việc này</button>
+    </div>
+  </form>
+  {% else %}<p class="muted">Chưa có việc nào.</p>{% endfor %}
+
+  {% if chores.done %}
+  <h2>Xong hôm nay</h2>
+  <ul>{% for c in chores.done %}<li>{{ c.title }} <span class="muted">· đã cộng {{ c.minutes }} phút lúc {{ c.done_at | vn_time }}</span></li>{% endfor %}</ul>
+  {% endif %}
+
+  <h2>Giao việc mới</h2>
+  <form method="post" action="/children/{{ child.id }}/chores">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="title">Việc con cần làm</label>
+    <input id="title" name="title" maxlength="{{ title_max }}" value="{{ title }}" placeholder="Ví dụ: dọn bàn học" required>
+    <label for="minutes">Thưởng (phút)</label>
+    <input id="minutes" name="minutes" type="number" inputmode="numeric" min="1" max="{{ minutes_max }}" value="{{ minutes }}" required>
+    <button type="submit">Giao việc</button>
+  </form>
+{% endblock %}

@@ -23,6 +23,17 @@
     </div>
   </div>
 
+  {% if chores.open or chores.done %}
+  <section class="card">
+    <h3>⭐ Làm xong được thêm giờ</h3>
+    <ul>
+      {% for c in chores.open %}<li>{{ c.title }}: <b>thêm {{ c.minutes }} phút</b></li>{% endfor %}
+      {% for c in chores.done %}<li>✅ {{ c.title }}: em đã được thêm {{ c.minutes }} phút</li>{% endfor %}
+    </ul>
+    {% if chores.open %}Làm xong em báo bố mẹ nhé. Bố mẹ xác nhận là máy cộng giờ.{% endif %}
+  </section>
+  {% endif %}
+
   <section class="card">
     <h3>👀 Cho mắt nghỉ một chút</h3>
     Cứ nhìn màn hình 20 phút, em hãy nhìn ra xa khoảng 6 mét trong 20 giây.

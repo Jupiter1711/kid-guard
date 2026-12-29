@@ -84,6 +84,19 @@ Yêu cầu xin thêm giờ hoặc báo chặn nhầm. Lời nhắn hai phía đ�
 | `created_at` | Yêu cầu xin giờ chỉ có nghĩa trong ngày | 90 ngày | Phụ huynh |
 | `decided_at` | Biết yêu cầu được trả lời lúc nào | 90 ngày | Phụ huynh |
 
+#### `chores`
+
+Việc phụ huynh giao, con làm xong thì được cộng giờ. Tên việc được mã hóa AES-GCM.
+
+| Trường | Mục đích | Lưu | Ai xem được |
+| --- | --- | --- | --- |
+| `id` | Phân biệt các việc | 90 ngày | Không hiện cho ai |
+| `child_id` | Biết việc giao cho trẻ nào | 90 ngày | Phụ huynh |
+| `title_enc` | Tên việc (đã mã hóa) | 90 ngày | Phụ huynh, trẻ |
+| `minutes` | Số phút thưởng | 90 ngày | Phụ huynh, trẻ |
+| `created_at` | Tính hạn xóa 90 ngày | 90 ngày | Không hiện cho ai |
+| `done_at` | Biết việc đã xong, không cộng giờ hai lần | 90 ngày | Phụ huynh |
+
 #### `device_security_log`
 
 Cảnh báo an ninh, tách khỏi `events` để giữ đúng 7 trường của đề.
@@ -256,7 +269,7 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 
 - Mật khẩu băm Argon2id. Token, mã ghép và phiên chỉ lưu bản băm SHA-256.
 - Phụ huynh có thể bật đăng nhập hai bước: cần thêm mã trên điện thoại ngoài mật khẩu.
-- Lời nhắn của trẻ, của phụ huynh và khóa đăng nhập hai bước mã hóa AES-GCM, khóa cất bằng DPAPI hoặc biến môi trường.
+- Lời nhắn của trẻ, của phụ huynh, tên việc có thưởng và khóa đăng nhập hai bước mã hóa AES-GCM, khóa cất bằng DPAPI hoặc biến môi trường.
 - Server hỗ trợ TLS 1.2 trở lên. Luật gửi xuống máy của trẻ có chữ ký Ed25519.
 - Mọi truy vấn lọc theo phụ huynh đang đăng nhập, đoán mã số của nhà khác cũng không xem được. Admin cũng bị lọc như vậy.
 
@@ -273,7 +286,7 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | Gỡ hẳn OpenGuard và xóa mọi dữ liệu trên máy của con | Chạy `uninstall.py` trên máy đó, nhập mật khẩu phụ huynh (README) |
 | Xóa tài khoản và mọi dữ liệu của gia đình | Nhờ admin của server xóa ở trang `/admin` |
 
-Nút xóa bỏ ngay mọi thứ trong `events`, `daily_usage`, `child_requests`, `device_security_log` và `device_status`, rồi ra lệnh cho máy của con xóa bộ đệm. Sự kiện cũ gửi lên muộn cũng bị từ chối. Hồ sơ, luật, máy đã ghép và nhật ký thay đổi được giữ lại. Máy của con cũng giữ số giây đã dùng hôm nay để tính tiếp hạn mức, nên tổng thời gian của hôm nay sẽ hiện lại trên báo cáo.
+Nút xóa bỏ ngay mọi thứ trong `events`, `daily_usage`, `child_requests`, `chores`, `device_security_log` và `device_status`, rồi ra lệnh cho máy của con xóa bộ đệm. Sự kiện cũ gửi lên muộn cũng bị từ chối. Hồ sơ, luật, máy đã ghép và nhật ký thay đổi được giữ lại. Máy của con cũng giữ số giây đã dùng hôm nay để tính tiếp hạn mức, nên tổng thời gian của hôm nay sẽ hiện lại trên báo cáo.
 
 Tệp CSV chứa đúng số liệu trên trang báo cáo, không có lời nhắn, email hay địa chỉ IP. Tệp nằm trên máy của phụ huynh nên nút xóa và hạn 90 ngày không áp dụng cho nó, phụ huynh tự xóa.
 
