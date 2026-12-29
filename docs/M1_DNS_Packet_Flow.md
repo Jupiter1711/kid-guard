@@ -162,9 +162,39 @@ Mọi gói tin phản hồi do `agent/dns_proxy.py` sinh ra tuân thủ định 
 | *(Chênh 10 bytes do Header L2)* | Chặng 3 (`Ethernet`) | `10.0.2.3:53 → 10.0.2.15:59454` | 89 bytes | `Standard query response 0x2f50 A tongdai111.vn A 103.194.188.32` |
 | *(14B Ethernet II vs 4B Loopback)* | Chặng 4 (`\Device\NPF_Loopback`) | `127.0.0.1:53 → 127.0.0.1` | 79 bytes | `Standard query response 0x2f50 A tongdai111.vn A 103.194.188.32` |
 
+#### Ảnh chụp Wireshark thực nghiệm trên `OGK-Win11`
+
+![Wireshark luồng chặn example.com trả về 127.0.0.2 và HTTP 200 trang giải thích NT4](images/06_m1_wireshark_block_127_0_0_2.png)
+
+*Hình M1.1 — Gói tin bắt trên `\Device\NPF_Loopback`: `Standard query response 0xdbe9 A example.com A 127.0.0.2` (`Flags: 0x8180`, `TTL = 60s`, không phát sinh gói ra Upstream `10.0.2.3`), tiếp nối ngay sau đó bởi cặp `HTTP GET /` → `HTTP/1.0 200 OK` từ `127.0.0.2:80` phục vụ trang giải thích NT4.*
+
+![Trang giải thích tiếng Việt NT4 hiển thị từ 127.0.0.2:80 trên trình duyệt của tài khoản be](images/02_be_block_page_nt4.png)
+
+*Hình M1.2 — Kết quả hiển thị trực quan cho tài khoản chuẩn `be` khi trình duyệt kết nối tới Sinkhole HTTP `127.0.0.2:80` (minh bạch lý do chặn theo nguyên tắc NT4).*
+
+![Wireshark luồng chuyển tiếp NT6 tongdai111.vn bảo toàn Transaction ID 0x2f50 qua 10.0.2.3](images/07_m1_wireshark_forward_10_0_2_3.png)
+
+*Hình M1.3 — Gói tin bắt đồng thời trên `\Device\NPF_Loopback` và `Ethernet`: truy vấn `tongdai111.vn` (`TxID = 0x2f50`) đi đủ 4 chặng (`127.0.0.1 → 127.0.0.1:53`, `10.0.2.15 → 10.0.2.3:53`, `10.0.2.3:53 → 10.0.2.15`, `127.0.0.1:53 → 127.0.0.1`) trả IP thật `103.194.188.32`.*
+
+![Kiểm chứng nslookup trên tài khoản be: chặn example.com, NT6 tongdai111.vn, hcmus.edu.vn và SafeSearch Google](images/01-1_be_nslookup_nt6_safesearch.jpg)
+
+*Hình M1.4a — Kiểm chứng dòng lệnh `nslookup` dưới phiên `be`: `example.com → 127.0.0.2`, `tongdai111.vn → 103.194.188.32`, `hcmus.edu.vn → 123.21.32.1`, `www.google.com → forcesafesearch.google.com (2001:4860:4802:32::78, 216.239.38.120)`.*
+
+![Kiểm chứng nslookup SafeSearch cho YouTube và Bing trên tài khoản be](images/01-2_be_nslookup_nt6_safesearch.jpg)
+
+*Hình M1.4b — Kiểm chứng dòng lệnh `nslookup` tiếp theo dưới phiên `be`: `www.youtube.com → restrict.youtube.com (2001:4860:4802:32::78, 216.239.38.120)` và `www.bing.com → strict.bing.com (204.79.197.220)`.*
+
+![Trình duyệt Microsoft Edge trên tài khoản be xác nhận Google Tìm kiếm an toàn đang bật và bị khóa bởi quản trị mạng](images/10_edge_safesearch_locked.jpg)
+
+*Hình M1.4c — Kiểm chứng trực tiếp trên trình duyệt Microsoft Edge (phiên `be`) tại `https://www.google.com/safesearch`: kết nối HTTPS hợp lệ không cần cài Root CA MITM, Google hiển thị **Tính năng lọc đang bật (🔒)** và khóa cứng quyền tắt của trẻ nhờ bản ghi DNS `CNAME forcesafesearch.google.com` + `NODATA` cho `HTTPS RR (QTYPE=65)`.*
+
 ### 5.2. Phát hiện thực nghiệm & Khắc phục rò rỉ DNS qua IPv6 (IPv6 RDNSS Leak)
 
 Trong lần bắt gói kiểm chứng đầu tiên trên Windows 11 (`OGK-Win11` chạy trên VirtualBox 7.2 NAT), Wireshark phát hiện trình duyệt Microsoft Edge khi gọi `getaddrinfo()` đã ưu tiên gửi truy vấn `A example.com` qua giao thức **IPv6** từ `fd17:625c:f037:2:15...` thẳng tới máy chủ DNS IPv6 quảng bá qua Router Advertisement (`fd17:625c:f037:2::3:53`), đi vòng qua `127.0.0.1:53` khi chỉ cấu hình DNS IPv4.
+
+![Wireshark phát hiện rò rỉ truy vấn DNS qua IPv6 RDNSS fd17:625c:f037:2::3](images/08_m3_wireshark_ipv6_dns_leak.jpg)
+
+*Hình M1.5 — Bằng chứng thực nghiệm Wireshark bắt được truy vấn `A example.com` rò rỉ qua IPv6 tới `fd17:625c:f037:2::3` trước khi nâng cấp sang Dual-Stack Loopback DNS (`127.0.0.1` + `::1`) và Firewall D11.*
 
 - **Giải pháp khắc phục (tiến hóa từ Sprint 1 sang Sprint 2–3)**:
   - Ở bản thử nghiệm ban đầu (Sprint 1), `dns_on.bat` từng tạm tắt liên kết `ms_tcpip6` để ép lưu lượng đi qua IPv4 `127.0.0.1:53`.

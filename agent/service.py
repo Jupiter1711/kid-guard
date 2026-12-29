@@ -328,12 +328,32 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
         if controller.paused.is_set():
             return
         detail = {"subject": event["domain"], "reason": event["reason"]}
-        if isinstance(event.get("policy_version"), int):
+        if isinstance(event.get("policy_version"), int) and not isinstance(
+            event.get("policy_version"), bool
+        ):
             detail["policy_version"] = event["policy_version"]
         with writes.activity_lock:
             writes.blocks.append((controller.day, f"Web: {event['domain']}"))
             if device and device.cached and not device.tokens.get("revoked"):
                 writes.event("blocked_domain", detail)
+
+    def on_dns_query(event):
+        # Chỉ gửi domain_query (tên miền cấp 2) khi trẻ đang dùng, khay hoạt động (NT1) và máy đã ghép
+        if not active_child() or controller.paused.is_set():
+            return
+        detail = {"subject": event["domain"]}
+        if isinstance(event.get("policy_version"), int) and not isinstance(
+            event.get("policy_version"), bool
+        ):
+            detail["policy_version"] = event["policy_version"]
+        with writes.activity_lock:
+            if (
+                not controller.paused.is_set()
+                and device
+                and device.cached
+                and not device.tokens.get("revoked")
+            ):
+                writes.event("domain_query", detail)
 
     dns_started = False
     next_dns_retry = 0.0
@@ -342,6 +362,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
     pubkey_pem = resolve_public_key_pem(device) if dns_runtime is not None and device else None
     if dns_runtime is not None:
         dns_proxy.register_block_listener(on_dns_block)
+        dns_proxy.register_query_listener(on_dns_query)
         try:
             dns_runtime.start()
             dns_started = True
@@ -453,6 +474,8 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                         writes.event("quota_warning", {})
             if controller.commands.pop("wipe_pending", False):
                 writes.discard_activity()
+                dns_proxy.clear_block_notifications()
+                dns_proxy.clear_query_notifications()
                 controller.app_notice = (0, "")
             if commands or confirmed:
                 writes.settings["usage"] = controller.snapshot()
@@ -492,6 +515,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
         controller.stop.set()
         if dns_runtime is not None:
             dns_proxy.unregister_block_listener(on_dns_block)
+            dns_proxy.unregister_query_listener(on_dns_query)
             if dns_started:
                 dns_runtime.stop()
         monitor.join(timeout=1)

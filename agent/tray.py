@@ -64,7 +64,7 @@ def dialog(kind):
             current = status()
             text = "Máy tính giờ sử dụng để áp dụng lịch và lưu số lần bị chặn trên máy. Máy kiểm tra tên và mã băm ứng dụng để áp dụng luật. "
             if current.get("paired"):
-                text += "Máy ghi tên tệp ứng dụng và thời gian mở khi em dùng máy. Khi có mạng, máy gửi thông tin này, giờ đã dùng, trạng thái phiên, phiên bản luật, giờ máy, sự kiện khóa và đổi giờ, cùng yêu cầu em gửi cho phụ huynh."
+                text += "Máy ghi tên tệp ứng dụng, thời gian mở và tên trang web em vào khi em dùng máy. Khi có mạng, máy gửi thông tin này, giờ đã dùng, trạng thái phiên, phiên bản luật, giờ máy, sự kiện khóa và đổi giờ, cùng yêu cầu em gửi cho phụ huynh."
             else:
                 text += "Máy chưa ghép hoặc đã bị gỡ. Yêu cầu chưa được gửi."
             if not current.get("collecting"):

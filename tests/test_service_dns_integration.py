@@ -53,6 +53,7 @@ def _reset_dns_globals():
     dns_proxy.verified_paired_version = None
     dns_proxy.verified_paired_child_id = None
     dns_proxy.clear_block_notifications()
+    dns_proxy.clear_query_notifications()
     yield
     dns_proxy.UPSTREAM = orig_upstream
     dns_proxy.allowed = set()
@@ -64,6 +65,7 @@ def _reset_dns_globals():
     dns_proxy.verified_paired_version = None
     dns_proxy.verified_paired_child_id = None
     dns_proxy.clear_block_notifications()
+    dns_proxy.clear_query_notifications()
 
 
 def test_kids_service_creates_external_dns_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -894,3 +896,231 @@ def test_oversized_udp_packet_does_not_stop_dns(tmp_path: Path):
                 assert struct.unpack("!H", reply[:2])[0] == 0x4142
     finally:
         runtime.stop()
+
+
+def test_record_domain_query_minimises_filters_noise_and_deduplicates(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """NT2: domain_query rút về miền cấp 2, lọc nhiễu/trang cầu cứu, chống lặp 5 phút và bỏ qua miền chặn."""
+    received: list[dict[str, object]] = []
+    dns_proxy.register_query_listener(received.append)
+    try:
+        ev1 = dns_proxy.record_domain_query(
+            "vi.wikipedia.org", qtype=dns_proxy.TYPE_A, now_monotonic=100.0
+        )
+        assert ev1 is not None
+        assert ev1["domain"] == "wikipedia.org"
+
+        # Miền con khác và truy vấn AAAA trong vòng 5 phút (300s) bị gộp
+        assert (
+            dns_proxy.record_domain_query(
+                "en.wikipedia.org", qtype=dns_proxy.TYPE_AAAA, now_monotonic=120.0
+            )
+            is None
+        )
+
+        # Tên miền .edu.vn giữ 3 nhãn (multi-part TLD)
+        ev2 = dns_proxy.record_domain_query(
+            "lms.hcmus.edu.vn", qtype=dns_proxy.TYPE_A, now_monotonic=101.0
+        )
+        assert ev2 is not None
+        assert ev2["domain"] == "hcmus.edu.vn"
+
+        # Nhiễu nội bộ, bản ghi không phải A/AAAA và trang cầu cứu của trẻ bị bỏ qua
+        for noisy, qtype in [
+            ("localhost", dns_proxy.TYPE_A),
+            ("1.0.0.127.in-addr.arpa", dns_proxy.TYPE_A),
+            ("printer.local", dns_proxy.TYPE_A),
+            ("_dns.resolver.arpa", dns_proxy.TYPE_A),
+            ("_ldap._tcp.example.com", dns_proxy.TYPE_A),
+            ("tongdai111.vn", dns_proxy.TYPE_A),
+            ("www.treem.gov.vn", dns_proxy.TYPE_A),
+            ("childhelplineinternational.org", dns_proxy.TYPE_A),
+            ("khanacademy.org", 16),  # TXT
+            ("khanacademy.org", 65),  # HTTPS RR
+        ]:
+            assert dns_proxy.record_domain_query(noisy, qtype=qtype, now_monotonic=102.0) is None, (
+                f"Should ignore {noisy} (qtype={qtype})"
+            )
+
+        # Hết 5 phút (300 giây) cooldown -> ghi nhận lại
+        ev3 = dns_proxy.record_domain_query(
+            "www.wikipedia.org", qtype=dns_proxy.TYPE_A, now_monotonic=401.0
+        )
+        assert ev3 is not None
+        assert ev3["domain"] == "wikipedia.org"
+        assert [ev["domain"] for ev in received] == [
+            "wikipedia.org",
+            "hcmus.edu.vn",
+            "wikipedia.org",
+        ]
+
+        # Kiểm tra handle(): cho phép và SafeSearch sinh domain_query; trang cầu cứu, chặn & canary thì KHÔNG
+        received.clear()
+        dns_proxy.clear_query_notifications()
+        fake_sock = MagicMock()
+        monkeypatch.setattr(dns_proxy, "forward", lambda q: b"\x00" * 12)
+        dns_proxy.handle(fake_sock, _build_dns_query("sub.khanacademy.org"), ("127.0.0.1", 55000))
+        dns_proxy.handle(fake_sock, _build_dns_query("tongdai111.vn"), ("127.0.0.1", 55000))
+        dns_proxy.handle(fake_sock, _build_dns_query("www.google.com"), ("127.0.0.1", 55000))
+        dns_proxy.handle(fake_sock, _build_dns_query("www.tiktok.com"), ("127.0.0.1", 55000))
+        dns_proxy.handle(
+            fake_sock, _build_dns_query("use-application-dns.net"), ("127.0.0.1", 55000)
+        )
+        assert [ev["domain"] for ev in received] == [
+            "khanacademy.org",
+            "google.com",
+        ]
+
+        # Khi upstream lỗi OSError -> không ghi nhận domain_query
+        received.clear()
+        dns_proxy.clear_query_notifications()
+        monkeypatch.setattr(dns_proxy, "forward", Mock(side_effect=OSError("timeout")))
+        dns_proxy.handle(fake_sock, _build_dns_query("offline-test.example"), ("127.0.0.1", 55000))
+        assert received == []
+    finally:
+        dns_proxy.unregister_query_listener(received.append)
+
+
+@pytest.mark.parametrize(
+    ("session", "device_state", "paused", "sent"),
+    [
+        (None, "paired", False, False),
+        ((1, 0), "unpaired", False, False),
+        ((1, 0), "revoked", False, False),
+        ((1, 0), "paired", True, False),
+        ((1, 0), "paired", False, True),
+    ],
+    ids=["no-child-session", "unpaired", "revoked", "paused-tray", "paired-child"],
+)
+def test_domain_query_is_recorded_only_for_paired_active_unpaused_child(
+    session, device_state, paused, sent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Chỉ gửi domain_query khi phiên trẻ hoạt động, khay không tạm dừng (NT1) và máy đã ghép."""
+    priv = Ed25519PrivateKey.generate()
+    pub_pem = (
+        priv.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
+    )
+    key_file = tmp_path / "server_pub.pem"
+    key_file.write_text(pub_pem, encoding="utf-8")
+    monkeypatch.setattr(service.device_mod, "KEY", key_file)
+
+    policy = {"child_id": 1, "version": 2, "quota_minutes": 90, "blocked_domains": []}
+    store = service.Store(tmp_path / "agent.db")
+    if paused:
+        store.set_paused(True)
+    dev = None
+    if device_state != "unpaired":
+        tokens = {
+            "child_id": 1,
+            "device_id": "dev-01",
+            "access_token": "tok-a",
+            "refresh_token": "tok-r",
+            "revoked": device_state == "revoked",
+        }
+        store.put("device", tokens)
+        store.put("server", "http://127.0.0.1:8000")
+        store.put("signed", _sign_policy(priv, policy))
+        dev = service.Device(store)
+        monkeypatch.setattr(dev, "run", lambda _controller: None)
+
+    dns_proxy.policy_version = 2
+    controller = service.Controller({"day": "2026-12-28", "policy": policy})
+    monkeypatch.setattr(service, "active_child", lambda: session)
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    monkeypatch.setattr(controller, "poll_loop", lambda: None)
+
+    def on_wait(_delay):
+        assert dns_proxy.record_domain_query("vi.wikipedia.org", now_monotonic=50.0)
+        controller.stop.set()
+
+    monkeypatch.setattr(controller.stop, "wait", on_wait)
+    service.run(
+        controller,
+        store,
+        Mock(pulse=0),
+        dev,
+        paused=paused,
+        saved_time="2026-12-28T10:00:00+07:00",
+        dns_runtime=Mock(
+            cache_path=tmp_path / "cache.json",
+            apply_signed_envelope=Mock(return_value=("accept", True)),
+        ),
+    )
+
+    pending = [e for e in store.pending() if e["kind"] == "domain_query"]
+    if sent:
+        assert len(pending) == 1
+        assert pending[0]["detail"] == {"subject": "wikipedia.org", "policy_version": 2}
+        api_item = cache.api_event(pending[0], server_date=None)
+        assert api_item["type"] == "domain_query"
+        assert api_item["subject"] == "wikipedia.org"
+        assert api_item["policy_version"] == 2
+    else:
+        assert pending == []
+
+
+def test_wipe_pending_clears_in_memory_dns_buffers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Lệnh wipe_data phải xóa cả hàng đợi sự kiện lẫn bộ đệm tên miền trong bộ nhớ DNS."""
+    store = service.Store(tmp_path / "wipe.db")
+    controller = service.Controller({"day": "2026-12-28", "policy": {"version": 1}})
+    monkeypatch.setattr(service, "active_child", lambda: (1, 0))
+    monkeypatch.setattr(service, "monitor_apps", lambda *_: None)
+    monkeypatch.setattr(controller, "poll_loop", lambda: None)
+
+    assert dns_proxy.record_block_notification(
+        "www.roblox.com", "category:game", now_monotonic=10.0
+    )
+    assert dns_proxy.record_domain_query("vi.wikipedia.org", now_monotonic=10.0)
+    assert len(dns_proxy.get_blocked_events_since(0)[0]) == 1
+
+    controller.commands["wipe_pending"] = True
+    monkeypatch.setattr(controller.stop, "wait", lambda _: controller.stop.set())
+    service.run(
+        controller,
+        store,
+        Mock(pulse=0),
+        saved_time="2026-12-28T10:00:00+07:00",
+        dns_runtime=Mock(
+            cache_path=tmp_path / "cache.json",
+            apply_signed_envelope=Mock(return_value=("accept", True)),
+        ),
+    )
+
+    assert dns_proxy.get_blocked_events_since(0) == ([], 0)
+    # Sau khi xóa bộ đệm chống lặp, truy vấn lại trong cùng cửa sổ 60s vẫn được ghi nhận bình thường
+    assert dns_proxy.record_domain_query("vi.wikipedia.org", now_monotonic=12.0) is not None
+
+
+def test_domain_query_end_to_end_populates_dashboard_top_domains(
+    client, db, child, device, tmp_path: Path
+):
+    """Toàn trình Agent Store.flush -> POST /api/v1/events/batch -> Báo cáo top_domains có số liệu thật."""
+    from server import reports
+    from tests.conftest import bearer
+
+    store = cache.Store(tmp_path / "e2e_agent.db")
+    store.event("domain_query", {"subject": "wikipedia.org", "policy_version": 1})
+    store.event("domain_query", {"subject": "wikipedia.org", "policy_version": 1})
+    store.event("domain_query", {"subject": "hcmus.edu.vn", "policy_version": 1})
+    store.event(
+        "blocked_domain",
+        {"subject": "tiktok.com", "reason": "category:social", "policy_version": 1},
+    )
+
+    def send(path: str, body: dict) -> dict:
+        resp = client.post(f"/api/v1{path}", json=body, headers=bearer(device))
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    store.flush(send)
+    assert store.pending() == []
+
+    report = reports.build(db, child.id, "today")
+    assert [(item["name"], item["value"]) for item in report["top_domains"]] == [
+        ("wikipedia.org", 2),
+        ("hcmus.edu.vn", 1),
+    ]
+    assert [(item["name"], item["value"]) for item in report["blocked_domains"]] == [
+        ("tiktok.com", 1),
+    ]

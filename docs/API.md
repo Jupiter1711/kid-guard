@@ -513,9 +513,7 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 
 | Việc | Người làm | Hiện tại trên `main` |
 | --- | --- | --- |
-| Gửi `domain_query` (4b) | Thịnh | Mới gửi `blocked_domain`, nên top 10 tên miền trẻ vào chưa có số liệu thật |
-| Xóa tên miền vừa bị chặn khi nhận `wipe_data` (4b) | Thịnh | Phần DNS còn giữ 100 dòng gần nhất trong bộ nhớ, tài khoản nào trên máy cũng đọc được |
-| Gửi `policy_version` trong từng sự kiện (4b) | Minh | Chỉ `blocked_domain` có. Các sự kiện khác chưa có nên cột `events.policy_id` để trống |
+| Gửi `policy_version` trong từng sự kiện (4b) | Minh | `blocked_domain` và `domain_query` đã có. Các sự kiện khác chưa có nên cột `events.policy_id` để trống |
 | Ghim bằng `cafile` (4f) | Minh | Agent so đúng chứng chỉ, nhưng còn đòi Windows tin nó. Chứng chỉ tự ký phải nạp vào Trusted Root của máy trẻ thì mới kết nối được |
 | Gửi `uninstalled` (4b) | Minh | Chưa có gì gửi |
 
@@ -560,3 +558,4 @@ Máy đã ghép dùng heartbeat và `GET /api/v1/policy`. Khi không cần chạ
 - 29/12 — agent đã mở WebSocket và làm `wipe_data`; viết lại mục 4g theo `main`. API không đổi (Thắng).
 - 29/12 — `wipe_data` không còn hết hạn sau 24 giờ. Agent không phải sửa (Thắng).
 - 29/12 — phần DNS đã gửi `blocked_domain`, viết lại mục 4g và 6 theo `main`. API không đổi (Thắng).
+- 29/12 — phần DNS đã gửi `domain_query` (rút gọn miền cấp 2, chống lặp 5 phút), xóa bộ đệm bộ nhớ DNS khi nhận `wipe_data` và khóa kín `/__ogk__/blocked-events` khi không cấu hình `OGK_LOCAL_TOKEN` (Thịnh).
