@@ -211,6 +211,8 @@ Khi khay nhận trạng thái đầu tiên từ service, Windows hiển thị th
 
 Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.
 
+Chọn **Xem báo cáo của em** trên khay khi máy đã ghép và có mạng. Trình duyệt mở báo cáo và nhật ký đổi luật ở chế độ chỉ đọc trong 30 phút. Mã mở trang dùng một lần và hết hạn sau 60 giây.
+
 Hai mục minh bạch trong menu khay hiển thị thời gian đã dùng, trạng thái quota, số lần bị chặn theo nhãn và giải thích dữ liệu lưu/gửi. Có thể xem khi mất mạng. Sau khi ghép và nhận luật, Agent quét mỗi giây trong phiên `be`. Agent ghi `app_start` và `app_stop` với `subject` (tên tệp), thêm `duration_sec` khi kết thúc. Nhiều tiến trình cùng tên tính một lần. Thời lượng là số giây quan sát ứng dụng đang mở, kể cả chạy nền, trừ khi phiên đã khóa hoặc đạt ngưỡng ngừng đếm do không thao tác. Không lưu đường dẫn hay tiêu đề. Có thể bỏ sót ứng dụng chạy dưới một giây. D7 xóa mốc đo đang mở, không tính khoảng tạm dừng.
 
 Nếu khay không còn gửi tín hiệu, service yêu cầu Task Scheduler mở lại trong phiên trẻ. Sau 3 lỗi trong 120 giây, service dừng cả việc ghi lịch sử hoạt động lẫn việc gửi heartbeat, tiếp tục áp dụng quota và chặn ứng dụng, đồng thời xếp cảnh báo `tray_failure` để gửi qua API sự kiện. Khi khay ổn định lại 120 giây, service tiếp tục ghi hoạt động. ACL thư mục SQLite chỉ cấp toàn quyền cho SYSTEM và Administrators. Kiểm tra bằng `icacls "%ProgramData%\OpenGuardKids"`.
