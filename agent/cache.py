@@ -6,6 +6,9 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+# A row gets its date at the next daily purge, so 89 keeps everything within 90 days (F3).
+KEEP_DAYS = "-89 day"
+
 
 def api_event(event, server_date):
     # Keep already queued SQLite records readable across upgrades.
@@ -42,8 +45,10 @@ class Store:
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS blocks(day TEXT,label TEXT,total INTEGER,PRIMARY KEY(day,label));
-                CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,body TEXT NOT NULL,state TEXT DEFAULT 'pending',message TEXT DEFAULT '');
+                CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,body TEXT NOT NULL,state TEXT DEFAULT 'pending',message TEXT DEFAULT '', day TEXT);
             """)
+            if "day" not in [row[1] for row in db.execute("PRAGMA table_info(requests)")]:
+                db.execute("ALTER TABLE requests ADD COLUMN day TEXT")
 
     @contextmanager
     def transaction(self):
@@ -71,6 +76,17 @@ class Store:
             db.execute("DELETE FROM requests")
             db.execute("DELETE FROM blocks")
             db.execute("INSERT OR REPLACE INTO settings VALUES ('usage',?)", (json.dumps(usage),))
+
+    def purge(self, day):
+        """Runs at startup and once a day. `day` is the trusted date, not the Windows clock."""
+        with self.transaction() as db:
+            db.execute("UPDATE requests SET day=? WHERE day IS NULL", (day,))
+            db.execute("DELETE FROM requests WHERE day <= date(?, ?)", (day, KEEP_DAYS))
+            db.execute(
+                "DELETE FROM events WHERE date(json_extract(body,'$.occurred_at')) <= date(?, ?)",
+                (day, KEEP_DAYS),
+            )
+            db.execute("DELETE FROM blocks WHERE day < date(?, '-1 day')", (day,))
 
     def event(self, kind, detail):
         self.insert_event(self.make_event(kind, detail))

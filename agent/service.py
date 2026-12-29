@@ -234,6 +234,7 @@ class PendingWrites:
         self.blocks = deque()
         self.settings = {}
         self.pause_change = None
+        self.purge_day = None
 
     def event(self, kind, detail, *, when=None):
         if self.controller:  # Tells the server which policy was in force.
@@ -256,6 +257,9 @@ class PendingWrites:
             if self.pause_change is not None:
                 self.store.set_paused(self.pause_change)
                 self.pause_change = None
+            if self.purge_day:
+                self.store.purge(self.purge_day)
+                self.purge_day = None
             while self.settings:
                 key = next(iter(self.settings))
                 self.store.put(key, self.settings[key])
@@ -415,6 +419,7 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
     clock = Clock(start, time.monotonic())
     ack_pending = False
     previously_blocked = False
+    purged = None
     try:
         while not controller.stop.is_set():
             if dns_runtime is not None:
@@ -494,6 +499,8 @@ def run(controller, store, ipc, device=None, *, saved_time=None, paused=False, d
                 if device and not watch.paused:
                     for _ in controller.warned - warned:
                         writes.event("quota_warning", {})
+            if controller.day != purged:
+                purged = writes.purge_day = controller.day
             if controller.commands.pop("wipe_pending", False):
                 writes.discard_activity()
                 dns_proxy.clear_block_notifications()

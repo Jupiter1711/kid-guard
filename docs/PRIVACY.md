@@ -258,8 +258,8 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | --- | --- | --- | --- |
 | Số giây đã dùng hôm nay, của cả máy và của từng nhóm ứng dụng | Tính hết giờ, kể cả khi mất mạng | Đếm lại từ đầu mỗi ngày | Trẻ, phụ huynh |
 | Số lần bị chặn | Màn hình "Hôm nay em đã dùng gì" | Hôm nay và hôm qua | Trẻ |
-| Sự kiện chờ gửi | Không mất số liệu khi mất mạng | Đến khi server nhận | Không hiện cho ai |
-| Yêu cầu của trẻ và câu trả lời | Trẻ xem lại phản hồi | Chưa có hạn (xem mục 7) | Trẻ, phụ huynh |
+| Sự kiện chờ gửi | Không mất số liệu khi mất mạng | Đến khi server nhận, tối đa 90 ngày | Không hiện cho ai |
+| Yêu cầu của trẻ và câu trả lời | Trẻ xem lại phản hồi | 90 ngày | Trẻ, phụ huynh |
 | Luật đã ký và bản sao cho phần DNS | Vẫn áp dụng đúng luật khi mất mạng | Đến khi có luật mới | Trẻ (qua nhật ký), phụ huynh |
 | Token của máy | Kết nối với server | Đến khi gỡ máy | Không hiện cho ai |
 | Địa chỉ máy chủ DNS của mạng | Hỏi địa chỉ những trang được phép | Đến khi tìm thấy địa chỉ mới | Không hiện cho ai |
@@ -296,8 +296,7 @@ Xóa tài khoản thì bỏ ngay mọi thứ ở mục 3 của gia đình đó: 
 
 - Phụ huynh chưa tự xóa được tài khoản của mình, phải nhờ admin.
 - Xóa tài khoản chỉ xóa dữ liệu trên server. Máy của con ngừng kết nối nhưng vẫn giữ luật cũ và bộ đệm, đến khi được ghép lại hoặc gỡ ứng dụng.
-- Máy của con đang tắt thì khi bật lại và có mạng mới xóa bộ đệm. Máy tắt quá 30 ngày thì token hết hạn, không nhận được lệnh xóa, nên yêu cầu cũ của trẻ còn nằm trên máy đó.
-- Agent chưa tự xóa yêu cầu cũ của trẻ trên máy theo thời gian, chỉ xóa khi phụ huynh bấm nút xóa.
+- Máy của con đang tắt thì khi bật lại và có mạng mới xóa bộ đệm. Máy tắt quá 30 ngày thì token hết hạn, không nhận được lệnh xóa, nên yêu cầu cũ của trẻ nằm trên máy đó tới khi đủ 90 ngày.
 - Agent đã ghim chứng chỉ TLS, nhưng chỉ kết nối được khi Windows trên máy của con cũng tin chứng chỉ đó. Chưa có tệp `server_tls.pem` thì agent chỉ dùng HTTP với `127.0.0.1`, `localhost` và `10.0.2.2`, tức bản demo trong máy ảo.
 - Danh sách tên miền vừa bị chặn và bộ đệm chống lặp truy vấn 5 phút trong bộ nhớ tiến trình dịch vụ `LocalSystem` có thể ghi nhận ngắn hạn tên miền khi phụ huynh dùng máy, nhưng **không** gửi lên server khi phiên của trẻ không hoạt động, bị chặn truy cập HTTP nếu không đặt `OGK_LOCAL_TOKEN`, và được xóa ngay khi phụ huynh bấm nút xóa dữ liệu hoặc khởi động lại máy.
 

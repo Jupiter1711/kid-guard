@@ -1,3 +1,8 @@
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
 import pytest
 
 from agent.cache import Store
@@ -91,3 +96,46 @@ def test_permanent_rejections_do_not_starve_next_batch(tmp_path):
 
     store.flush(reject)
     assert [e["kind"] for e in store.pending()] == ["app_start"]
+
+
+def ask(store, reason):
+    store.submit({"id": str(uuid4()), "kind": "false_block", "reason": reason})
+
+
+def test_old_requests_and_unsent_events_are_deleted_within_90_days(tmp_path):
+    store = Store(tmp_path / "agent.db")
+    first = datetime(2026, 12, 1, 20, tzinfo=timezone(timedelta(hours=7)))
+
+    def day(number):
+        return (first + timedelta(days=number)).date().isoformat()
+
+    ask(store, "cũ")
+    store.insert_event(store.make_event("app_start", {"name": "old.exe"}, first))
+    store.record_block(day(0), "Trò chơi")
+    store.purge(day(1))  # the request gets its date here
+    ask(store, "mới")
+    store.insert_event(store.make_event("app_start", {"name": "new.exe"}, first + timedelta(2)))
+    store.purge(day(88))
+    assert [r["reason"] for r in store.requests()] == ["mới", "cũ"]
+    assert [e["detail"]["name"] for e in store.pending()] == ["old.exe", "new.exe"]
+    assert store.summary(day(0)) == {}
+
+    store.purge(day(90))
+    assert [r["reason"] for r in store.requests()] == ["mới"]
+    assert [e["detail"]["name"] for e in store.pending()] == ["new.exe"]
+
+
+def test_database_from_an_older_agent_gets_the_date_column(tmp_path):
+    path = tmp_path / "agent.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "CREATE TABLE requests(id TEXT PRIMARY KEY,body TEXT NOT NULL,"
+            "state TEXT DEFAULT 'pending',message TEXT DEFAULT '')"
+        )
+        db.execute("INSERT INTO requests(id,body) VALUES ('a','{\"reason\": \"cũ\"}')")
+    for _ in range(2):  # opening again must not add the column twice
+        store = Store(path)
+    store.purge("2026-12-29")
+    assert [r["reason"] for r in store.requests()] == ["cũ"]
+    store.purge("2027-03-29")
+    assert store.requests() == []
