@@ -270,6 +270,7 @@ Nằm trong `C:\ProgramData\OpenGuardKids`, chỉ SYSTEM và Administrators mở
 | Trẻ xem dữ liệu của mình | Biểu tượng OpenGuard → **Hôm nay em đã dùng gì** |
 | Xóa toàn bộ dữ liệu của con | Báo cáo → **Xóa toàn bộ dữ liệu của con tôi** |
 | Ngừng thu thập | Trang chính → **Gỡ** máy |
+| Gỡ hẳn OpenGuard và xóa mọi dữ liệu trên máy của con | Chạy `uninstall.py` trên máy đó, nhập mật khẩu phụ huynh (README) |
 | Xóa tài khoản và mọi dữ liệu của gia đình | Nhờ admin của server xóa ở trang `/admin` |
 
 Nút xóa bỏ ngay mọi thứ trong `events`, `daily_usage`, `child_requests`, `device_security_log` và `device_status`, rồi ra lệnh cho máy của con xóa bộ đệm. Sự kiện cũ gửi lên muộn cũng bị từ chối. Hồ sơ, luật, máy đã ghép và nhật ký thay đổi được giữ lại. Máy của con cũng giữ số giây đã dùng hôm nay để tính tiếp hạn mức, nên tổng thời gian của hôm nay sẽ hiện lại trên báo cáo.

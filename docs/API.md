@@ -217,6 +217,20 @@ Access token hết hạn → `401 token_expired` → agent gọi refresh rồi t
 Trả `204`. Mọi token của máy bị thu hồi ngay; lần gọi kế tiếp của agent nhận `401 revoked`.
 Lỗi: `404 not_found` khi thiết bị không thuộc phụ huynh đang đăng nhập (chống IDOR) hoặc đã gỡ.
 
+### 3.5. `POST /api/v1/uninstall` — gỡ cài đặt bằng mật khẩu phụ huynh (F4)
+
+`agent/uninstall.py` gọi khi phụ huynh gỡ OpenGuard ngay trên máy của trẻ. Không cần Bearer token, nên máy đã mất token vẫn gỡ được.
+
+Gửi:
+```json
+{"email": "me@example.com", "password": "...", "code": "", "fingerprint": "sha256 của MachineGuid"}
+```
+Trả `200`: `{"approved": true}`. Lúc đó server đã ghi sự kiện `uninstalled`, ghi nhật ký và thu hồi máy. Agent chỉ được gỡ khi nhận đúng phản hồi này.
+
+- Sai mật khẩu tính chung bộ đếm với trang đăng nhập: 5 lần thì khóa 15 phút.
+- `code` là mã 6 số, chỉ cần khi tài khoản bật đăng nhập hai bước. Thiếu mã thì server trả `code_required`, agent hỏi thêm rồi gửi lại.
+- Gọi lại sau khi đã gỡ thì vẫn trả `200` nhưng không ghi thêm sự kiện.
+- Lỗi: `401 invalid_credentials | code_required | invalid_code`, `404 not_found` (tài khoản không quản lý máy này), `423 locked`, `429 rate_limited` (quá 20 lần / 15 phút / IP), `422 invalid_request`.
 
 ---
 
@@ -345,7 +359,7 @@ Hai loại cuối do server tự ghi để không bị đếm hai lần. Agent g
 | --- | --- | --- |
 | `clock_changed` | Số giây giờ Windows lệch so với giờ tin cậy (âm = bị lùi) | Lệch quá 120 giây |
 | `tray_failure` | `null` | Tray hỏng 3 lần trong 120 giây (D7) |
-| `uninstalled` | `null` | Gỡ cài đặt hợp pháp bằng mật khẩu phụ huynh |
+| `uninstalled` | `null` | Gỡ cài đặt hợp pháp bằng mật khẩu phụ huynh. **Server** tự ghi (mục 3.5) |
 
 Trả `200`:
 ```json
@@ -515,7 +529,6 @@ Trả `201`: `{"path": "/child/open?code=...", "expires_in": 60}`
 | --- | --- | --- |
 | Gửi `policy_version` trong từng sự kiện (4b) | Minh | `blocked_domain` và `domain_query` đã có. Các sự kiện khác chưa có nên cột `events.policy_id` để trống |
 | Ghim bằng `cafile` (4f) | Minh | Agent so đúng chứng chỉ, nhưng còn đòi Windows tin nó. Chứng chỉ tự ký phải nạp vào Trusted Root của máy trẻ thì mới kết nối được |
-| Gửi `uninstalled` (4b) | Minh | Chưa có gì gửi |
 
 **Cần cả nhóm chốt:** tray hỏng thì có dừng heartbeat không? Hiện D7 dừng heartbeat, còn WebSocket vẫn chạy. Lệnh khẩn vì vậy vẫn tới máy, nhưng chưa được xác nhận cho tới khi tray chạy lại, và số phút trên báo cáo đứng yên. Tray chạy bằng quyền của trẻ nên trẻ tự tắt được. Đề xuất: chỉ dừng gửi sự kiện hoạt động, heartbeat vẫn chạy và gửi `used_sec_today` đang có.
 
@@ -559,3 +572,4 @@ Máy đã ghép dùng heartbeat và `GET /api/v1/policy`. Khi không cần chạ
 - 29/12 — `wipe_data` không còn hết hạn sau 24 giờ. Agent không phải sửa (Thắng).
 - 29/12 — phần DNS đã gửi `blocked_domain`, viết lại mục 4g và 6 theo `main`. API không đổi (Thắng).
 - 29/12 — phần DNS đã gửi `domain_query` (rút gọn miền cấp 2, chống lặp 5 phút), xóa bộ đệm bộ nhớ DNS khi nhận `wipe_data` và khóa kín `/__ogk__/blocked-events` khi không cấu hình `OGK_LOCAL_TOKEN` (Thịnh).
+- 29/12 — gỡ cài đặt bằng mật khẩu phụ huynh: thêm `POST /api/v1/uninstall` (3.5) và `agent/uninstall.py` (Thắng).

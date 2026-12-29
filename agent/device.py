@@ -309,10 +309,17 @@ def save_pairing(store, server, tokens):
         )
 
 
+def machine_fingerprint():
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
+        guid = winreg.QueryValueEx(key, "MachineGuid")[0]
+    return hashlib.sha256(guid.encode()).hexdigest()
+
+
 def enroll():
     import ctypes
     import getpass
-    import winreg
 
     import win32service
     import win32serviceutil
@@ -335,12 +342,10 @@ def enroll():
             server = input("Server (ví dụ http://10.0.2.2:8000): ").strip()
         if not isinstance(load_pem_public_key(KEY.read_bytes()), Ed25519PublicKey):
             raise SystemExit("Cần khóa Ed25519")
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
-            guid = winreg.QueryValueEx(key, "MachineGuid")[0]
         body = {
             "code": getpass.getpass("Mã ghép: "),
             "device_name": os.environ["COMPUTERNAME"],
-            "fingerprint": hashlib.sha256(guid.encode()).hexdigest(),
+            "fingerprint": machine_fingerprint(),
         }
         tokens = request(server, "/enroll", body)
         save_pairing(store, server, tokens)

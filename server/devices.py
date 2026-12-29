@@ -190,10 +190,12 @@ def device_from_access_token(db: Session, access_token: str) -> Device:
     return device
 
 
-def revoke_device(db: Session, device: Device, parent_id: int, ip: str | None):
+def revoke_device(
+    db: Session, device: Device, parent_id: int, ip: str | None, action: str = "device.revoke"
+):
     now = utcnow()
-    device.revoked_at = now
+    device.revoked_at = device.revoked_at or now
     _revoke_all_tokens(db, device.id, now)
-    _audit(db, "device.revoke", parent_id, device.child_id, ip, old=device.id)
+    _audit(db, action, parent_id, device.child_id, ip, old=device.id)
     db.commit()
     hub.kick(device.id, "revoked")
