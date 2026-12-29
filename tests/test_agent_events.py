@@ -2,8 +2,10 @@ from datetime import UTC, datetime, timedelta
 
 from agent.cache import Store
 from server import reports
+from server.crud import latest_policy
 from server.models import DeviceSecurityLog, Event
 from tests.conftest import bearer
+from tests.test_service import service
 
 
 def test_offline_app_events_reach_server_once_after_d7(tmp_path, client, db, device):
@@ -40,6 +42,33 @@ def test_offline_app_events_reach_server_once_after_d7(tmp_path, client, db, dev
         ("app_stop", "game.exe", 75),
         ("locked", None, None),
     ]
+
+
+def test_every_agent_event_tells_which_policy_was_in_force(tmp_path, client, db, child, device):
+    policy = latest_policy(db, child.id)
+    controller = service.Controller({"policy": {**policy.body, "version": policy.version}})
+    store = Store(tmp_path / "agent.db")
+    writes = service.PendingWrites(store, controller)
+    writes.event("app_start", {"name": "game.exe"})
+    writes.event("app_stop", {"name": "game.exe", "duration_sec": 75})
+    writes.event("blocked_app", {"name": "game.exe"})
+    writes.event("quota_warning", {})
+    writes.event("session_blocked", {})
+    writes.event("blocked_domain", {"subject": "example.com", "policy_version": 99})
+    assert writes.flush()
+
+    def send(path, body):
+        response = client.post("/api/v1" + path, json=body, headers=bearer(device))
+        assert response.json()["rejected"] == []
+        return response.json()
+
+    store.flush(send)
+    rows = {row.type: row.policy_id for row in db.query(Event)}
+    # The DNS filter reports its own version, which wins over the service's.
+    assert rows.pop("blocked_domain") is None
+    assert rows == dict.fromkeys(
+        ["app_start", "app_stop", "blocked_app", "quota_warning", "locked"], policy.id
+    )
 
 
 def test_server_accepts_extreme_clock_and_duration_without_losing_alerts(
