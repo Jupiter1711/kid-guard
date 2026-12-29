@@ -20,6 +20,7 @@ TITLES = {
     "pairing_code.create": "Tạo mã ghép máy",
     "device.enroll": "Ghép máy mới",
     "device.revoke": "Gỡ máy",
+    "device.uninstall": "Gỡ OpenGuard khỏi máy của con bằng mật khẩu phụ huynh",
     "data.wipe": "Xóa toàn bộ dữ liệu hoạt động của con",
 }
 TIME_FIELDS = {

@@ -183,15 +183,30 @@ sc.exe qfailure OpenGuardKids
 
 Khi SQLite đang bận lúc khởi động, service tạm ngắt riêng phiên `be` và tự thử lại. Sau khi đọc được dữ liệu, service áp dụng luật và hạn mức đã lưu.
 
-Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu trạng thái trong SQLite. Khi ngoài lịch hoặc hết ân hạn, service ngắt phiên bằng WTSDisconnectSession. Nếu đăng nhập lại khi đã hết giờ, service ngắt lại ở lần kiểm tra tiếp theo (mỗi giây). Không chạy hai chế độ cùng lúc. Dừng bằng `sc.exe stop OpenGuardKids`, đợi trạng thái STOPPED rồi chạy `python service.py remove` để gỡ.
+Service LocalSystem tự khởi động, theo dõi tài khoản cục bộ `be` trên console và lưu trạng thái trong SQLite. Khi ngoài lịch hoặc hết ân hạn, service ngắt phiên bằng WTSDisconnectSession. Nếu đăng nhập lại khi đã hết giờ, service ngắt lại ở lần kiểm tra tiếp theo (mỗi giây). Không chạy hai chế độ cùng lúc. Dừng tạm bằng `sc.exe stop OpenGuardKids`.
 
 Service chạy `session_idle.py` bằng tài khoản trẻ để đo thời gian nghỉ trong đúng phiên, không dùng thời điểm thao tác của WTS vì giá trị này đứng yên sau khi trẻ đăng nhập lại. Khi đã nghỉ đủ lâu, service kiểm tra lại mỗi khoảng 1 giây. Nếu không khởi chạy được phép đo, service tiếp tục tính quota và thử lại sau 10 giây. Khi nâng cấp, chép cả tệp này cùng các tệp Python khác.
 
-Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Task Scheduler mở khay qua tác vụ `OpenGuardKidsTray` khi `be` đăng nhập, bằng quyền thông thường. Gỡ tác vụ bằng `schtasks.exe /Delete /TN OpenGuardKidsTray` khi gỡ service. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
+Trình cài tạo token đọc trạng thái dành cho tài khoản cục bộ `be`. Task Scheduler mở khay qua tác vụ `OpenGuardKidsTray` khi `be` đăng nhập, bằng quyền thông thường. Di chuột lên biểu tượng đồng hồ để xem giờ còn lại. Kênh HTTP chỉ nghe ở `127.0.0.1:18741`.
 
 Trong **Cấu hình luật → Luật ứng dụng**, chọn **Chặn** hoặc **Cho phép** cho từng tệp. Ngoại lệ cho phép được ưu tiên khi nhiều luật cùng khớp. Luật cho phép bắt buộc có SHA-256 và chỉ khớp theo mã này. Cập nhật mã khi đổi phiên bản. Ứng dụng không khớp luật vẫn chạy, hạn mức giờ vẫn áp dụng.
 
 Service chặn ứng dụng của phiên `be` theo tên hoặc SHA-256 trong `apps.rules`, đồng thời chạy nhúng `DNSProxyRuntime(sync_mode="external")` lọc tên miền, ép SafeSearch và hiện lý do qua khay. Nếu chạy service ngoài mạng VirtualBox NAT (nơi mặc định dự phòng `10.0.2.3` không tồn tại), có thể đặt biến môi trường hệ thống `OGK_UPSTREAM` tới DNS thật của mạng (khi không đặt, `dns_guard.py` tự phát hiện DNS IPv4 đang hoạt động của card mạng trước khi trỏ về `127.0.0.1`). Dùng ứng dụng thử không có dữ liệu chưa lưu. Các tệp trong thư mục Windows (trừ notepad.exe), Explorer của Windows và trình thông dịch Python thuộc bản cài chạy service được bảo vệ.
+
+### Gỡ cài đặt bằng mật khẩu phụ huynh
+
+Mở CMD bằng **Run as administrator** trong phiên phụ huynh, đứng ngoài thư mục cài, khi server đang chạy:
+
+```bat
+cd /d %SystemRoot%
+python "%ProgramFiles%\OpenGuardKids\uninstall.py"
+```
+
+Nhập email và mật khẩu của tài khoản phụ huynh, thêm mã 6 số nếu tài khoản bật đăng nhập hai bước. Server kiểm mật khẩu, ghi sự kiện **Đã gỡ cài đặt OpenGuard** vào báo cáo rồi máy mới bắt đầu gỡ. Sai mật khẩu hoặc mất mạng thì máy giữ nguyên.
+
+Lệnh này gỡ service, khay, luật tường lửa, khóa DoH của trình duyệt, chứng chỉ tự ký trong Trusted Root, trả DNS về tự động và xóa cả hai thư mục trong Program Files và ProgramData. Python và tài khoản `be` được giữ lại. Lỗi giữa chừng thì chạy lại đúng lệnh đó.
+
+Người có quyền quản trị Windows vẫn có thể tự gỡ bằng tay mà không qua mật khẩu, nên không đưa quyền này cho trẻ. Khi server không còn nữa thì cũng gỡ bằng tay: `sc.exe stop OpenGuardKids`, `python service.py remove`, `schtasks.exe /Delete /TN OpenGuardKidsTray`. Cách này không ghi sự kiện.
 
 ### Ghép đôi service với API v1
 

@@ -11,7 +11,16 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy.orm import Session
 
-from server import auth, child_requests, child_view, devices, events, heartbeat, signing
+from server import (
+    auth,
+    child_requests,
+    child_view,
+    devices,
+    events,
+    heartbeat,
+    signing,
+    uninstall,
+)
 from server.clock import iso_utc
 from server.crud import get_child_of_parent, get_device_of_parent, policy_for_device
 from server.db import get_db
@@ -27,6 +36,8 @@ refresh_limiter = RateLimiter(max_hits=30, window_sec=600)
 events_limiter = RateLimiter(max_hits=120, window_sec=600)
 requests_limiter = RateLimiter(max_hits=120, window_sec=600)
 child_view_limiter = RateLimiter(max_hits=20, window_sec=600)
+# Đường này kiểm mật khẩu phụ huynh nên giới hạn như trang đăng nhập
+uninstall_limiter = RateLimiter(max_hits=20, window_sec=900)
 
 
 class ApiError(Exception):
@@ -189,6 +200,27 @@ def refresh(body: RefreshIn, request: Request, db: DB):
     except devices.DeviceAuthError as e:
         raise ApiError(401, e.code, e.detail) from None
     return _token_response(tokens)
+
+
+class UninstallIn(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=auth.PASSWORD_MAX_LEN)
+    code: str = Field(default="", max_length=20)
+    fingerprint: str = Field(min_length=16, max_length=128)
+
+
+@router.post("/uninstall")
+def approve_uninstall(body: UninstallIn, request: Request, db: DB):
+    ip = client_ip(request)
+    if not uninstall_limiter.hit(ip or "unknown"):
+        raise ApiError(429, "rate_limited", "Thử quá nhiều lần, đợi 15 phút")
+    try:
+        uninstall.approve(db, **body.model_dump(), ip=ip)
+    except auth.AuthError as e:
+        raise ApiError(423 if e.code == "locked" else 401, e.code, e.message) from None
+    except devices.DeviceAuthError as e:
+        raise ApiError(404, e.code, e.detail) from None
+    return {"approved": True}
 
 
 # ---------- Policy đã ký (phía agent) ----------
