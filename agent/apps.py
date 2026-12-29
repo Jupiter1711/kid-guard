@@ -26,10 +26,8 @@ def match(path, rules):
         allow = rule["action"] == "allow"
         if blocked and not allow:
             continue
-        matched = str(rule.get("name", "")).casefold() == name
+        matched = not allow and str(rule.get("name", "")).casefold() == name
         expected = rule.get("sha256")
-        if allow and expected:
-            matched = False
         if not matched and isinstance(expected, str) and len(expected) == 64:
             if fingerprint is None:
                 try:

@@ -132,6 +132,8 @@ def _apps(rows: list[dict]) -> list[dict]:
         if sha256 and not _SHA256_RE.fullmatch(sha256):
             raise PolicyFormError(f"Mã SHA-256 của {name} phải gồm 64 ký tự 0–9, a–f")
         action = row["action"]
+        if action == "allow" and not sha256:
+            raise PolicyFormError(f"Cần mã SHA-256 để cho phép {name}")
         if action not in ("allow", "block"):
             raise PolicyFormError("Chọn chặn hoặc cho phép ứng dụng")
         if (name, sha256, action) in seen:

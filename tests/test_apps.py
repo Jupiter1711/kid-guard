@@ -86,8 +86,8 @@ def test_allow_overrides_block_regardless_of_order(tmp_path, reverse):
     assert apps.match(path, rules) == "game.exe"
 
 
-def test_allow_name_beats_matching_hash_block(tmp_path):
+def test_renamed_file_cannot_bypass_hash_block_with_allow_name(tmp_path):
     path = tmp_path / "school.exe"
     path.write_bytes(b"game")
-    block = {"action": "block", "sha256": hashlib.sha256(b"game").hexdigest()}
-    assert apps.match(path, [block, {"action": "allow", "name": "School.exe"}]) is None
+    block = {"action": "block", "name": "game.exe", "sha256": hashlib.sha256(b"game").hexdigest()}
+    assert apps.match(path, [block, {"action": "allow", "name": "School.exe"}]) == "school.exe"

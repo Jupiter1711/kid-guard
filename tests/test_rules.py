@@ -108,7 +108,9 @@ def test_allow_survives_edit_and_is_shown_in_audit(client, db, child):
     from server.audit_view import policy_changes
 
     old = latest_policy(db, child.id).body
-    response = post_rules(client, child, app_action=["allow"], app_name=["school.exe"])
+    response = post_rules(
+        client, child, app_action=["allow"], app_name=["school.exe"], app_sha256=["ab" * 32]
+    )
     assert response.status_code == 303
     current = latest_policy(db, child.id).body
     assert current["apps"]["rules"][0]["action"] == "allow"
@@ -118,3 +120,9 @@ def test_allow_survives_edit_and_is_shown_in_audit(client, db, child):
 
 def test_unknown_app_action_rejected(client, child):
     assert post_rules(client, child, app_action=["other"], app_name=["x.exe"]).status_code == 422
+
+
+def test_allow_requires_hash(client, child):
+    response = post_rules(client, child, app_action=["allow"], app_name=["school.exe"])
+    assert response.status_code == 422
+    assert "Cần mã SHA-256 để cho phép school.exe" in response.text

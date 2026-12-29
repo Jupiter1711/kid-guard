@@ -68,7 +68,7 @@ Máy bị khóa khi **hết quota HOẶC** đang ở khung `0` của lịch.
 | Trường | Kiểu | Ý nghĩa |
 | --- | --- | --- |
 | `name` | str, chữ thường | Tên tệp thực thi, ví dụ `notepad.exe` |
-| `sha256` | str hex 64 ký tự, hoặc `null` | Băm của tệp thực thi. Luật chặn khớp tên hoặc mã băm. Luật cho phép có mã băm chỉ khớp theo mã băm, nếu thiếu mã thì khớp tên |
+| `sha256` | str hex 64 ký tự, hoặc `null` | Băm của tệp thực thi. Luật chặn khớp tên hoặc mã băm. Luật cho phép bắt buộc có SHA-256 và chỉ khớp theo mã băm. Agent bỏ qua ngoại lệ thiếu mã |
 | `action` | `"block"` \| `"allow"` | `allow` ưu tiên hơn `block` bất kể thứ tự. Không khớp luật nào thì cho chạy |
 | `label` | str | Tên hiển thị trong cửa sổ giải thích lý do |
 

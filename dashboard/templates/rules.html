@@ -83,7 +83,7 @@
     </details>
 
     <h2>Luật ứng dụng</h2>
-    <p class="muted">Ghi tên tệp như <code>game.exe</code>. Cho phép được ưu tiên hơn chặn. Chọn tệp để chỉ cho phép đúng bản có mã SHA-256 đó. Nếu chỉ ghi tên, mọi tệp cùng tên đều được phép.</p>
+    <p class="muted">Ghi tên tệp như <code>game.exe</code>. Cho phép được ưu tiên hơn chặn. Để cho phép, hãy nhập mã SHA-256 hoặc chọn tệp để tính mã. Chỉ tệp khớp mã mới được hưởng ngoại lệ, kể cả khi đổi tên.</p>
     <div id="apps">
       {% for app in view.apps + [{"name": "", "label": "", "sha256": ""}] %}
       <div class="app">
