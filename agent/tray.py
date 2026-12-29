@@ -110,7 +110,9 @@ def main():
 
     def update():
         previous = ""
+        announced = False
         while not stopped.is_set():
+            startup = ""
             try:
                 data = status()
                 title = data.get("title", "Đang kết nối")
@@ -121,11 +123,24 @@ def main():
                 if data.get("offline_warning"):
                     title = "Mất kết nối 7 ngày · " + title
                 notice = data.get("notice", "")
+                if not announced and "collecting" in data:
+                    startup = "OpenGuard Kids đang chạy. "
+                    startup += (
+                        "Máy tính thời gian sử dụng. Bấm chuột phải vào khay để xem chi tiết."
+                        if data["collecting"]
+                        else "Máy đang tạm dừng ghi hoạt động. Luật vẫn áp dụng."
+                    )
             except (OSError, ValueError, http.client.HTTPException):
                 title, notice = "Mất kết nối service", ""
             icon.title = ("OpenGuard Kids · " + title)[:100]
-            if notice and notice != previous:
-                icon.notify(notice, "OpenGuard Kids")
+            if startup or (notice and notice != previous):
+                message = "\n".join(filter(None, (startup, notice)))
+                try:
+                    icon.notify(message[:255], "OpenGuard Kids")
+                except (OSError, ValueError):
+                    stopped.wait(2)
+                    continue
+                announced = True
             previous = notice
             stopped.wait(2)
 

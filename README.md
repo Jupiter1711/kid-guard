@@ -205,6 +205,8 @@ Khi nhận `wipe_data`, Agent xóa sự kiện, lịch sử yêu cầu và thố
 
 Sau khi ghép, service gửi heartbeat mỗi 60 giây, lấy giờ server cộng thời gian monotonic và ghi sự kiện khi lệch quá 120 giây. Nếu khởi động lại khi offline, Agent dùng mốc đã lưu và đợi server xác nhận trước khi sang ngày mới. Lệnh mở khóa từ phụ huynh chỉ bỏ khóa từ xa, lịch và quota vẫn áp dụng.
 
+Khi khay nhận trạng thái đầu tiên từ service, Windows hiển thị thông báo OpenGuard Kids đang chạy và cho biết nếu việc ghi hoạt động đang tạm dừng. Bật thông báo Windows để thấy thông báo này.
+
 Chuột phải biểu tượng khay để xin 1–240 phút, báo chặn nhầm hoặc xem phản hồi. Tray lưu tối đa 20 yêu cầu đang chờ. Hợp đồng dự kiến `POST /api/v1/child-requests/sync` gửi `requests` có ID ổn định, server trả `responses` gồm `id`, `state` (approved/rejected) và `message`. Phụ huynh duyệt thêm giờ qua lệnh `add_minutes`. Nếu server chưa hỗ trợ, yêu cầu vẫn ở trạng thái chờ.
 
 Hai mục minh bạch trong menu khay hiển thị thời gian đã dùng, trạng thái quota, số lần bị chặn theo nhãn và giải thích dữ liệu lưu/gửi. Có thể xem khi mất mạng. Sau khi ghép và nhận luật, Agent quét mỗi giây trong phiên `be`. Agent ghi `app_start` và `app_stop` với `subject` (tên tệp), thêm `duration_sec` khi kết thúc. Nhiều tiến trình cùng tên tính một lần. Thời lượng là số giây quan sát ứng dụng đang mở, kể cả chạy nền, trừ khi phiên đã khóa hoặc đạt ngưỡng ngừng đếm do không thao tác. Không lưu đường dẫn hay tiêu đề. Có thể bỏ sót ứng dụng chạy dưới một giây. D7 xóa mốc đo đang mở, không tính khoảng tạm dừng.
