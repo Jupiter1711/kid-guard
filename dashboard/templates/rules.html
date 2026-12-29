@@ -82,17 +82,23 @@
       </table>
     </details>
 
-    <h2>Ứng dụng bị chặn</h2>
-    <p class="muted">Ghi tên tệp như <code>game.exe</code>. Có thêm mã SHA-256 thì đổi tên tệp vẫn bị chặn.</p>
+    <h2>Luật ứng dụng</h2>
+    <p class="muted">Ghi tên tệp như <code>game.exe</code>. Cho phép được ưu tiên hơn chặn. Chọn tệp để chỉ cho phép đúng bản có mã SHA-256 đó. Nếu chỉ ghi tên, mọi tệp cùng tên đều được phép.</p>
     <div id="apps">
       {% for app in view.apps + [{"name": "", "label": "", "sha256": ""}] %}
       <div class="app">
+        <label>Hành động
+          <select name="app_action">
+            <option value="block">Chặn</option>
+            <option value="allow"{% if app.action == "allow" %} selected{% endif %}>Cho phép</option>
+          </select>
+        </label>
         <div class="pair">
           <label>Tên tệp<input name="app_name" maxlength="253" placeholder="game.exe" autocapitalize="none" spellcheck="false" value="{{ app.name }}"></label>
           <label>Tên hiện cho con xem<input name="app_label" maxlength="100" placeholder="Trò chơi X" value="{{ app.label }}"></label>
         </div>
         <details{% if app.sha256 %} open{% endif %}>
-          <summary>Chặn cả khi đổi tên tệp (SHA-256)</summary>
+          <summary>Nhận diện cả khi đổi tên tệp (SHA-256)</summary>
           <label>Mã SHA-256<input name="app_sha256" maxlength="64" autocapitalize="none" spellcheck="false" value="{{ app.sha256 }}"></label>
           <label class="hash" hidden>Hoặc chọn tệp .exe để tính mã (tệp không được tải lên)<input type="file" accept=".exe"></label>
         </details>
@@ -100,7 +106,7 @@
       {% endfor %}
     </div>
     <button type="button" class="small quiet" id="add-app" hidden style="margin-top: 12px">Thêm ứng dụng</button>
-    <p class="muted">Muốn bỏ chặn một ứng dụng thì xóa trống tên tệp và mã SHA-256.</p>
+    <p class="muted">Muốn bỏ một luật ứng dụng thì xóa trống tên tệp và mã SHA-256.</p>
 
     <h2>Trang web</h2>
     <fieldset style="border: 0; padding: 0; margin: 16px 0 0">

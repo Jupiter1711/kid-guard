@@ -56,7 +56,12 @@ def view_from_policy(body: dict) -> dict:
         "idle_min": time["idle_limit_sec"] // 60,
         "schedule": time["schedule"],
         "apps": [
-            {"name": r["name"], "label": r["label"], "sha256": r["sha256"] or ""}
+            {
+                "name": r["name"],
+                "label": r["label"],
+                "sha256": r["sha256"] or "",
+                "action": r.get("action", "block"),
+            }
             for r in body["apps"]["rules"]
         ],
         "blocked_categories": web["blocked_categories"],
@@ -68,6 +73,7 @@ def view_from_policy(body: dict) -> dict:
 
 def view_from_form(form: FormData) -> dict:
     """Giữ nguyên thứ phụ huynh vừa gõ để hiện lại khi form có lỗi."""
+    actions = form.getlist("app_action")
     rows = zip(
         form.getlist("app_name"),
         form.getlist("app_label"),
@@ -81,8 +87,13 @@ def view_from_form(form: FormData) -> dict:
         "idle_min": form.get("idle_min", ""),
         "schedule": _schedule(form),
         "apps": [
-            {"name": name, "label": label, "sha256": sha256}
-            for name, label, sha256 in rows
+            {
+                "name": name,
+                "label": label,
+                "sha256": sha256,
+                "action": actions[i] if i < len(actions) else "block",
+            }
+            for i, (name, label, sha256) in enumerate(rows)
             if name.strip() or sha256.strip()
         ],
         "blocked_categories": form.getlist("blocked_categories"),
@@ -120,11 +131,14 @@ def _apps(rows: list[dict]) -> list[dict]:
         sha256 = row["sha256"].strip().lower() or None
         if sha256 and not _SHA256_RE.fullmatch(sha256):
             raise PolicyFormError(f"Mã SHA-256 của {name} phải gồm 64 ký tự 0–9, a–f")
-        if (name, sha256) in seen:
+        action = row["action"]
+        if action not in ("allow", "block"):
+            raise PolicyFormError("Chọn chặn hoặc cho phép ứng dụng")
+        if (name, sha256, action) in seen:
             continue
-        seen.add((name, sha256))
+        seen.add((name, sha256, action))
         label = row["label"].strip()[:LABEL_MAX] or name
-        rules.append({"name": name, "sha256": sha256, "action": "block", "label": label})
+        rules.append({"name": name, "sha256": sha256, "action": action, "label": label})
     if len(rules) > APPS_MAX:
         raise PolicyFormError(f"Tối đa {APPS_MAX} ứng dụng")
     return rules

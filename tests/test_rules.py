@@ -18,6 +18,10 @@ def rules_form(page, **changes):
         form.setdefault(attrs["name"], []).append(html.unescape(attrs.get("value", "")))
     for name, value in re.findall(r'<textarea[^>]*name="(\w+)"[^>]*>(.*?)</textarea>', page, re.S):
         form[name] = [html.unescape(value)]
+    for options in re.findall(r'<select name="app_action">(.*?)</select>', page, re.S):
+        form.setdefault("app_action", []).append(
+            "allow" if 'value="allow" selected' in options else "block"
+        )
     return form | changes
 
 
@@ -98,3 +102,19 @@ def test_day_ranges():
     assert policy_form.day_ranges("0" * 48) == "khóa cả ngày"
     assert policy_form.day_ranges("1" * 48) == "00:00–24:00"
     assert policy_form.day_ranges("0" * 15 + "11" + "0" * 30 + "1") == "07:30–08:30, 23:30–24:00"
+
+
+def test_allow_survives_edit_and_is_shown_in_audit(client, db, child):
+    from server.audit_view import policy_changes
+
+    old = latest_policy(db, child.id).body
+    response = post_rules(client, child, app_action=["allow"], app_name=["school.exe"])
+    assert response.status_code == 303
+    current = latest_policy(db, child.id).body
+    assert current["apps"]["rules"][0]["action"] == "allow"
+    assert "Ứng dụng được phép: thêm school.exe" in policy_changes(old, current)
+    assert "không có gì thay đổi" in text_of(post_rules(client, child))
+
+
+def test_unknown_app_action_rejected(client, child):
+    assert post_rules(client, child, app_action=["other"], app_name=["x.exe"]).status_code == 422
