@@ -119,7 +119,7 @@ class WebSession(Base):
 
 
 class Command(Base):
-    """Lệnh chờ gửi xuống agent: lock_now | unlock | add_minutes | wipe_data."""
+    """Lệnh chờ gửi xuống agent: lock_now | unlock | add_minutes | suspend | resume | wipe_data."""
 
     __tablename__ = "commands"
 

@@ -333,6 +333,14 @@ def reset_system_dns(runner: CommandRunner = run_system_command) -> bool:
     return res.returncode == 0
 
 
+def flush_dns_cache(runner: CommandRunner = run_system_command) -> bool:
+    """Xóa câu trả lời DNS cũ của Windows khi bắt đầu và khi hết tạm nghỉ (F4)."""
+    try:
+        return runner([_system32_binary("ipconfig.exe"), "/flushdns"]).returncode == 0
+    except OSError:
+        return False
+
+
 def ensure_loopback_dns(runner: CommandRunner = run_system_command) -> bool:
     """Canh gác chống đổi DNS thủ công: kiểm tra nếu lệch khỏi 127.0.0.1 / ::1 thì tự đặt lại."""
     check_script = (

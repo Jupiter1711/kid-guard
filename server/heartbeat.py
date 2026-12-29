@@ -6,6 +6,7 @@ WebSocket (mục 4d) đẩy đúng nội dung này ngay khi có lệnh mới.
 """
 
 from datetime import datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
@@ -17,9 +18,11 @@ from server.devices import HEARTBEAT_SEC
 from server.models import AuditLog, Command, DailyUsage, Device, DeviceStatus, utcnow
 from server.realtime import hub
 
+ParentCommand = Literal["lock_now", "unlock", "add_minutes", "suspend", "resume"]
 COMMAND_TTL = timedelta(hours=24)  # lệnh quá 24 giờ chưa làm thì bỏ, tránh "khóa ngay" từ hôm qua
-OVERRIDE_TYPES = {"unlock", "add_minutes"}
+OVERRIDE_TYPES = {"unlock", "add_minutes", "suspend"}
 ADD_MINUTES_MAX = 240
+SUSPEND_MINUTES = 120  # tạm nghỉ của phụ huynh (F4)
 
 
 def command_id(cmd: Command) -> str:
@@ -110,6 +113,8 @@ def add_command(
     db: Session, device: Device, cmd_type: str, value: int | None, parent_id: int, ip: str | None
 ) -> Command:
     """Xếp lệnh vào hàng đợi, chưa commit để người gọi gộp vào giao dịch của mình."""
+    if cmd_type == "suspend":
+        value = SUSPEND_MINUTES
     cmd = Command(device_id=device.id, type=cmd_type, value=value)
     db.add(cmd)
     db.flush()
@@ -125,6 +130,20 @@ def add_command(
     if cmd_type in OVERRIDE_TYPES:
         events.record(db, device, "override_granted")
     return cmd
+
+
+def suspended_until(db: Session, device_id: str, now: datetime) -> datetime | None:
+    """Máy đang tạm nghỉ tới lúc nào. Tính từ lúc phụ huynh bấm, giống cách agent tính."""
+    last = db.scalar(
+        select(Command)
+        .where(Command.device_id == device_id, Command.type.in_(("suspend", "resume", "lock_now")))
+        .order_by(Command.id.desc())
+        .limit(1)
+    )
+    if last is None or last.type != "suspend":
+        return None
+    until = last.created_at + timedelta(minutes=last.value)
+    return until if until > now else None
 
 
 def enqueue_command(

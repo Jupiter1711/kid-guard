@@ -394,6 +394,7 @@ blocked: set[str] = set()
 blocked_categories: set[str] = set(DEFAULT_BLOCKED_CATEGORIES)
 safesearch_enabled: bool = True
 policy_version: int | None = None
+suspended = False  # phụ huynh cho tạm nghỉ (F4), service bật tắt cờ này
 policy_child_id: int | None = None
 verified_paired_version: int | None = None
 verified_paired_child_id: int | None = None
@@ -465,7 +466,7 @@ def is_canary_domain(name: str) -> bool:
 
 
 def get_safesearch_target(name: str) -> tuple[str, str, str | None] | None:
-    if not safesearch_enabled:
+    if suspended or not safesearch_enabled:
         return None
     return SAFESEARCH_TARGETS.get(normalize_domain(name))
 
@@ -714,13 +715,14 @@ def block_reason(name: str) -> str | None:
     if matches_domain(name, allowed):
         return None
     # 3. blocked_domains của phụ huynh & điểm cuối DoH công cộng (D11)
-    if matches_domain(name, blocked):
+    if not suspended and matches_domain(name, blocked):
         return "blocked_domains"
+    # DoH vẫn chặn cả khi tạm nghỉ, nếu không trình duyệt sẽ né được bộ lọc sau đó
     if matches_domain(name, DOH_ENDPOINTS):
         return "doh_endpoint"
     # 4. Nhóm của tên miền (tra bảng categories.csv) nằm trong blocked_categories
     category = classify_domain(name)
-    if category in blocked_categories:
+    if not suspended and category in blocked_categories:
         return f"category:{category}"
     # 5. Còn lại (kể cả unknown khi không bị chọn chặn) -> cho qua
     return None

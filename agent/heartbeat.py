@@ -42,6 +42,18 @@ class Clock:
         return True
 
 
+def suspend_end(command):
+    """Counts from when the parent pressed the button, so a late command does not last longer."""
+    minutes = command.get("value")
+    if type(minutes) is not int or not 1 <= minutes <= 240:
+        return None
+    try:
+        start = datetime.fromisoformat(command["created_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (start + timedelta(minutes=minutes)).isoformat() if start.tzinfo else None
+
+
 def apply_commands(state, commands, confirmed=()):
     seen = set(state.get("seen", []))
     acks = [key for key in state.get("acks", []) if key not in confirmed]
@@ -58,8 +70,17 @@ def apply_commands(state, commands, confirmed=()):
                 state["bonus"] = state.get("bonus", 0) + minutes
             elif kind == "wipe_data":
                 state["wipe_pending"] = True
+            elif kind == "suspend":
+                end = suspend_end(command)
+                if end is None:
+                    continue
+                state.update(suspended_until=end, remote_lock=False)
+            elif kind == "resume":
+                state["suspended_until"] = None
             elif kind in {"lock_now", "unlock"}:
                 state["remote_lock"] = kind == "lock_now"
+                if kind == "lock_now":
+                    state["suspended_until"] = None
             else:
                 continue
             seen.add(key)
