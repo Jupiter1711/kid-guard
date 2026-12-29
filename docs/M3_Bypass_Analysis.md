@@ -63,9 +63,21 @@ Trong quá trình kiểm thử thực tế Sprint 1 trên máy ảo `OGK-Win11`,
   1. Trong [`agent/dns_proxy.py`](../agent/dns_proxy.py): Hàm `bind_dns_sockets()` mở đồng thời cả socket `AF_INET` (`127.0.0.1:53`) và `AF_INET6` (`[::1]:53` với cờ `IPV6_V6ONLY=1`).
   2. Trong [`agent/dns_guard.py`](../agent/dns_guard.py): Đặt DNS tĩnh cho cả họ `ipv4` (`127.0.0.1`) lẫn `ipv6` (`::1`), kết hợp tính toán tập dải CIDR bù trừ `compute_blocked_dns_remote_ips(upstream_ip)` để khóa Firewall cổng `53` đối với mọi máy chủ DNS bên ngoài.
 
+![Wireshark bắt gói rò rỉ DNS qua IPv6 RDNSS trên OGK-Win11](images/08_m3_wireshark_ipv6_dns_leak.jpg)
+
+*Hình M3.1 — Bắt gói Wireshark ghi nhận Windows 11 gửi truy vấn `A example.com` thẳng tới DNS IPv6 `fd17:625c:f037:2::3` trước khi áp dụng Dual-Stack Loopback (`127.0.0.1` + `::1`) và luật Firewall D11.*
+
 ### 3.2. Phối hợp ba lớp chặn DoH (`KT2`) và chặn bản ghi `HTTPS RR (QTYPE=65)`
 Trình duyệt Chromium/Firefox hiện đại không chỉ dùng DoH cấu hình sẵn mà còn hỗ trợ nâng cấp tự động thông qua bản ghi DNS **`HTTPS` (`SVCB/HTTPS`, `QTYPE = 65`, RFC 9460)** — bản ghi này có thể đính kèm gợi ý `alpn="h3"` và địa chỉ IP thẳng trong phần dữ liệu DNS, giúp trình duyệt lách qua bản ghi `CNAME` của SafeSearch.
 - Trong [`agent/dns_proxy.py`](../agent/dns_proxy.py): Đối với cả tên miền bị chặn lẫn tên miền nằm trong bảng `SAFESEARCH_TARGETS` (`www.google.com`, `www.youtube.com`, `www.bing.com`...), mọi truy vấn `QTYPE = 65` đều bị cắt ngắn thành phản hồi hợp lệ rỗng (`NOERROR, ANCOUNT = 0` — *NODATA*), buộc trình duyệt phải quay về bản ghi `A` / `CNAME` đã kiểm soát.
+
+![Microsoft Edge trên tài khoản be hiển thị mục Use secure DNS bị tắt và khóa bởi chính sách tổ chức](images/09_edge_doh_policy_locked.jpg)
+
+*Hình M3.2 — Kiểm chứng thực tế trên Microsoft Edge (tài khoản chuẩn `be`) tại `edge://settings/privacy`: sau khi `dns_guard.py enable` ghi khóa Registry `HKLM\SOFTWARE\Policies\Microsoft\Edge\DnsOverHttpsMode = "off"`, nút gạt **Use secure DNS** bị tắt và khóa mờ kèm biểu tượng quản trị tổ chức — trẻ không thể tự bật lại DoH để vượt rào.*
+
+![Microsoft Edge trên tài khoản be hiển thị Google Tìm kiếm an toàn bị khóa bật](images/10_edge_safesearch_locked.jpg)
+
+*Hình M3.3 — Kết hợp tắt DoH (Hình M3.2) và trả `NODATA` cho `HTTPS RR (QTYPE=65)`, trình duyệt Edge của `be` bắt buộc phân giải qua `127.0.0.1:53` và nhận trạng thái **Tìm kiếm an toàn đang bật & bị khóa (🔒)** trực tiếp trên `https://www.google.com/safesearch`.*
 
 ### 3.3. Chống tắt tiến trình mà vẫn tôn trọng tuyệt đối Nguyên tắc NT1 (`KT6`)
 Khác với các phần mềm giám sát thương mại cố tình ẩn tiến trình hoặc dùng kỹ thuật *process hollowing / driver hook* để không thể tắt khay hệ thống, OpenGuard Kids tách bạch rõ ràng hai mặt phẳng đặc quyền:

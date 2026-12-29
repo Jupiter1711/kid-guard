@@ -3,6 +3,7 @@ import hmac
 import html
 import json
 import os
+import re
 import socket
 import sqlite3
 import struct
@@ -126,8 +127,22 @@ SAFESEARCH_TARGETS: dict[str, tuple[str, str, str | None]] = {
 
 # D2 / NT2 / NT4: Trích xuất tên miền cấp 2 & thông báo khay hệ thống khi chặn tên miền
 NOTIFY_COOLDOWN_SECONDS = float(os.environ.get("OGK_NOTIFY_COOLDOWN", "60"))
+QUERY_COOLDOWN_SECONDS = float(os.environ.get("OGK_QUERY_COOLDOWN", "60"))
 MAX_BLOCK_EVENTS = 100
+MAX_QUERY_CACHE = 1000
 LOCAL_EVENTS_PATH = "/__ogk__/blocked-events"
+IGNORED_QUERY_SUFFIXES = (
+    ".arpa",
+    ".local",
+    ".lan",
+    ".home",
+    ".internal",
+    ".localhost",
+    ".invalid",
+)
+_VALID_DOMAIN_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
 
 MULTI_PART_TLDS = frozenset(
     {
@@ -171,11 +186,15 @@ REASON_LABELS_VI: dict[str, str] = {
 }
 
 BlockEventListener = Callable[[dict[str, object]], None]
+QueryEventListener = Callable[[dict[str, object]], None]
 _notify_lock = threading.Lock()
 _last_notified_at: dict[str, float] = {}
 _block_events: list[dict[str, object]] = []
 _next_event_seq: int = 1
 _block_listeners: list[BlockEventListener] = []
+_query_lock = threading.Lock()
+_last_queried_at: dict[str, float] = {}
+_query_listeners: list[QueryEventListener] = []
 
 
 def extract_registrable_domain(name: str) -> str:
@@ -268,6 +287,73 @@ def get_blocked_events_since(after_seq: int = 0) -> tuple[list[dict[str, object]
         latest = _next_event_seq - 1
         events = [dict(ev) for ev in _block_events if int(ev["seq"]) > after_seq]  # type: ignore[arg-type]
     return events, latest
+
+
+def register_query_listener(listener: QueryEventListener) -> None:
+    with _query_lock:
+        if listener not in _query_listeners:
+            _query_listeners.append(listener)
+
+
+def unregister_query_listener(listener: QueryEventListener) -> None:
+    with _query_lock:
+        if listener in _query_listeners:
+            _query_listeners.remove(listener)
+
+
+def clear_query_notifications() -> None:
+    with _query_lock:
+        _last_queried_at.clear()
+
+
+def record_domain_query(
+    name: str,
+    *,
+    qtype: int = TYPE_A,
+    now_monotonic: float | None = None,
+) -> dict[str, object] | None:
+    """Ghi nhận truy vấn tên miền cấp 2 được phép (NT2) với cửa sổ chống trùng 60 giây."""
+    if qtype not in (TYPE_A, TYPE_AAAA):
+        return None
+    normalized = normalize_domain(name)
+    if (
+        not normalized
+        or "." not in normalized
+        or normalized.endswith(IGNORED_QUERY_SUFFIXES)
+        or any(label.startswith("_") for label in normalized.split("."))
+    ):
+        return None
+    subject = extract_registrable_domain(normalized)
+    if not subject or len(subject) > 253 or not _VALID_DOMAIN_RE.fullmatch(subject):
+        return None
+
+    now = time.monotonic() if now_monotonic is None else now_monotonic
+    with _query_lock:
+        last_seen = _last_queried_at.get(subject)
+        if last_seen is not None and (now - last_seen) < QUERY_COOLDOWN_SECONDS:
+            return None
+        if len(_last_queried_at) >= MAX_QUERY_CACHE:
+            cutoff = now - QUERY_COOLDOWN_SECONDS
+            expired = [dom for dom, ts in _last_queried_at.items() if ts <= cutoff]
+            for dom in expired:
+                del _last_queried_at[dom]
+            if len(_last_queried_at) >= MAX_QUERY_CACHE:
+                oldest = min(_last_queried_at, key=_last_queried_at.__getitem__)
+                del _last_queried_at[oldest]
+        _last_queried_at[subject] = now
+        event: dict[str, object] = {
+            "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "domain": subject,
+            "policy_version": policy_version,
+        }
+        listeners = list(_query_listeners)
+
+    for listener in listeners:
+        try:
+            listener(event)
+        except Exception as error:
+            log(f"query listener error ({error})")
+    return event
 
 
 # F2: Phân loại tên miền 6 nhóm & chính sách mặc định cho trẻ 6–11 tuổi (docs/API.md mục 1.3)
@@ -700,6 +786,7 @@ def handle(sock, query, client):
     if is_safe_whitelisted(name):
         try:
             sock.sendto(forward(query), client)
+            record_domain_query(name, qtype=qtype)
             log(f"SAFE  {name} (NT6 whitelist, type {qtype})")
         except OSError as error:
             log(f"FAIL  {name} (type {qtype}): {error}")
@@ -718,10 +805,12 @@ def handle(sock, query, client):
     if safesearch_target is not None:
         reply = build_safesearch_reply(query, question_end, qtype, name, safesearch_target)
         sock.sendto(reply, client)
+        record_domain_query(name, qtype=qtype)
         log(f"SAFESEARCH {name} -> {safesearch_target[0]} (type {qtype})")
         return
     try:
         sock.sendto(forward(query), client)
+        record_domain_query(name, qtype=qtype)
         log(f"ok    {name} (type {qtype})")
     except OSError as error:
         log(f"FAIL  {name} (type {qtype}): {error}")
@@ -743,16 +832,15 @@ class BlockPage(BaseHTTPRequestHandler):
 
     def _handle_blocked_events_ipc(self, raw_query: str) -> None:
         expected_token = os.environ.get("OGK_LOCAL_TOKEN", "")
-        if expected_token:
-            provided = self.headers.get("X-OGK-Local-Token", "")
-            if not hmac.compare_digest(provided, expected_token):
-                err = json.dumps({"error": "forbidden"}).encode("utf-8")
-                self.send_response(403)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(err)))
-                self.end_headers()
-                self.wfile.write(err)
-                return
+        provided = self.headers.get("X-OGK-Local-Token", "")
+        if not expected_token or not hmac.compare_digest(provided, expected_token):
+            err = json.dumps({"error": "forbidden"}).encode("utf-8")
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(err)))
+            self.end_headers()
+            self.wfile.write(err)
+            return
         params = parse_qs(raw_query)
         try:
             after_seq = max(0, int(params.get("after", ["0"])[0]))

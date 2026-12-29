@@ -1,5 +1,7 @@
 import struct
 import threading
+import urllib.error
+import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest.mock import MagicMock
 
@@ -22,6 +24,7 @@ def reset_proxy_state():
     dns_proxy.safesearch_enabled = True
     dns_proxy.policy_version = None
     dns_proxy.clear_block_notifications()
+    dns_proxy.clear_query_notifications()
     yield
     dns_proxy.allowed = set()
     dns_proxy.blocked = set()
@@ -29,6 +32,7 @@ def reset_proxy_state():
     dns_proxy.safesearch_enabled = True
     dns_proxy.policy_version = None
     dns_proxy.clear_block_notifications()
+    dns_proxy.clear_query_notifications()
 
 
 @pytest.mark.parametrize(
@@ -153,6 +157,25 @@ def test_ipc_http_endpoint_and_tray_poller_with_local_token(monkeypatch: pytest.
         assert good_poller.poll_once() == 1
         assert len(delivered) == 2
         assert delivered[1]["domain"] == "instagram.com"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_ipc_http_endpoint_rejects_when_local_token_unset(monkeypatch: pytest.MonkeyPatch):
+    """Khi chạy dưới Windows Service (không đặt OGK_LOCAL_TOKEN), endpoint IPC đóng kín (403)."""
+    monkeypatch.delenv("OGK_LOCAL_TOKEN", raising=False)
+    dns_proxy.record_block_notification("www.roblox.com", "category:game", now_monotonic=10.0)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), dns_proxy.BlockPage)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        url = f"http://127.0.0.1:{port}{dns_proxy.LOCAL_EVENTS_PATH}?after=0"
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(url, timeout=2)  # noqa: S310
+        assert exc_info.value.code == 403
     finally:
         server.shutdown()
         server.server_close()
