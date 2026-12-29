@@ -4,6 +4,8 @@
 
 ## Cài đặt từ đầu trên một máy Windows 10 hoặc 11
 
+**Mục tiêu của đồ án là hoàn tất cài đặt trong 15 phút trên máy Windows sạch.**
+
 Bạn chỉ cần **một máy Windows 64 bit** có Internet để tải bộ cài và thư viện. Không cần Ubuntu, VirtualBox hay máy thứ hai. Phụ huynh quản lý qua trình duyệt ở [http://127.0.0.1:8000](http://127.0.0.1:8000). Trẻ đăng nhập Windows bằng tài khoản riêng và xem thời gian còn lại ở khay hệ thống.
 
 | Thành phần | Chạy ở đâu | Khi khởi động lại máy |
@@ -12,7 +14,7 @@ Bạn chỉ cần **một máy Windows 64 bit** có Internet để tải bộ c�
 | Agent (dịch vụ OpenGuardKids) | Chạy nền với quyền hệ thống | Windows tự khởi động |
 | Biểu tượng đồng hồ | Khay hệ thống của tài khoản `be` | Tự mở khi `be` đăng nhập |
 
-> **Trước khi cài** hãy lưu công việc và sao lưu dữ liệu quan trọng. Agent thay đổi DNS, tường lửa và thiết lập DNS bảo mật của trình duyệt trên cả máy. Dịch vụ có thể ngắt phiên của trẻ và đóng ứng dụng bị chặn. Nếu máy dùng DNS tĩnh, ghi lại cấu hình vì khi gỡ, DNS sẽ về tự động. Nên thử trên máy thử nghiệm trước.
+> **Trước khi cài** hãy lưu công việc và sao lưu dữ liệu quan trọng. Agent thay đổi DNS, tường lửa và thiết lập DNS bảo mật của trình duyệt trên cả máy. **Bộ lọc web áp dụng cho mọi tài khoản**, nên với luật mặc định chặn mạng xã hội, trò chơi và trang web người lớn, phụ huynh cũng không truy cập được Facebook trên máy này. Dịch vụ có thể ngắt phiên của trẻ và đóng ứng dụng bị chặn. Nếu máy dùng DNS tĩnh, ghi lại cấu hình vì khi gỡ, DNS sẽ về tự động. Nên thử trên máy thử nghiệm trước.
 
 ### Bước 1. Chuẩn bị tài khoản Windows và Python
 
